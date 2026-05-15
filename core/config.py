@@ -8,7 +8,7 @@ class Settings:
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
     REDIS_DB: int = 0
-    USE_FAKE_REDIS: bool = True
+    USE_FAKE_REDIS: bool = False
 
 
 settings = Settings()
