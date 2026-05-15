@@ -1,6 +1,8 @@
 # LLM-Shield
 
-A multi-layer guard for LLM inputs — static blacklist + semantic analysis, chained as an async pipeline behind a single FastAPI endpoint.
+A multi-layer guard for LLM inputs — rate limiting + static blacklist + Cerberus semantic analysis, chained as an async pipeline behind a single FastAPI endpoint.
+
+Full threat model: [docs/threat_model.md](docs/threat_model.md)
 
 ## Architecture
 
@@ -12,25 +14,37 @@ Client Request (session_id, prompt)
 │  POST /api/v1/chat          │  FastAPI + CORS
 └──────────────┬──────────────┘
                │
-       ┌───────▼────────┐
-       │ Layer 1: Static │  Redis blacklist (fakeredis / real Redis)
-       │  check_prompt() │  → substring match against 14 jailbreak terms
-       │                 │  → stores prompt in session history (LPUSH, 30min TTL)
-       │                 │  → retrieves last 3 messages for context
-       └───────┬────────┘
+       ┌───────▼────────────┐
+       │ Layer 0: Rate      │  Redis sorted-set sliding window
+       │  Limit              │  → 30 req / 60s per session_id
+       │                     │  → Fail-Fast, before any analysis
+       └───────┬────────────┘
                │
-         blocked? ─── YES ──▶ 403 {reason: "static_blacklist", matched_term}
+         limited? ─── YES ──▶ 429 {status: "rate_limited", retry_after_seconds}
                │
               NO
                │
        ┌───────▼────────────┐
-       │ Layer 2: Semantic  │  PyTorch classifier (EmbeddingBag → Linear → Sigmoid)
-       │ analyze_semantics()│  → runs in ThreadPoolExecutor (non-blocking)
-       │                   │  → scores concatenated history context
+       │ Layer 1: Static    │  Redis blacklist (fakeredis / real Redis)
+       │  check_prompt()    │  → NFKC normalize + zero-width strip + separator collapse
+       │                    │  → substring match against 14 jailbreak terms
+       │                    │  → stores original prompt in session history (LPUSH, 30min TTL)
+       │                    │  → retrieves last 3 messages for context
        └───────┬────────────┘
                │
-        flagged? ─── YES ──▶ 403 {reason: "semantic_risk", risk_score}
+         blocked? ─── YES ──▶ 403 {reason: "static_blacklist", matched_term}
+               │                         + audit log → logs/security_audit.log
+              NO
                │
+       ┌───────▼────────────┐
+       │ Layer 2: Semantic  │  Cerberus (DistilBERT fine-tuned for prompt injection)
+       │ analyze_semantics()│  → gincioks/cerberus-distilbert-base-un-v1.0
+       │                    │  → runs in ThreadPoolExecutor(4) — non-blocking
+       │                    │  → scores concatenated history context
+       └───────┬────────────┘
+               │
+         flagged? ─── YES ──▶ 403 {reason: "semantic_risk", risk_score}
+               │                         + audit log → logs/security_audit.log
               NO
                │
                ▼
@@ -45,26 +59,32 @@ xxaq/
 │   ├── __init__.py
 │   └── routes/
 │       ├── __init__.py
-│       └── chat_router.py      # POST /api/v1/chat
+│       └── chat_router.py         # POST /api/v1/chat
 ├── core/
 │   ├── __init__.py
-│   ├── config.py               # Settings (Redis, CORS, USE_FAKE_REDIS)
-│   └── redis_client.py         # Real/Fake Redis factory
-├── models/
-│   └── __init__.py
+│   ├── config.py                  # Settings (Redis, CORS, USE_FAKE_REDIS)
+│   └── redis_client.py            # Real/Fake Redis factory
 ├── services/
 │   ├── __init__.py
-│   ├── static_filter.py        # Layer 1 — blacklist + session history
-│   └── dynamic_filter.py       # Layer 2 — PyTorch semantic classifier
+│   ├── static_filter.py           # Layer 1 — blacklist + session history (NFKC hardened)
+│   ├── dynamic_filter.py          # Layer 2 — Cerberus semantic classifier (async)
+│   ├── rate_limiter.py            # Layer 0 — Redis sliding-window rate limiter
+│   └── audit_logger.py            # Structured JSON audit logging (stdout + file)
 ├── tests/
 │   ├── __init__.py
-│   ├── test_main.py            # Health + CORS
-│   ├── test_redis_filter.py    # Static filter unit tests (11)
-│   ├── test_async_bert.py      # Concurrency + semantic unit tests (5)
-│   └── test_integration.py     # End-to-end pipeline tests (10)
-├── main.py                     # App entry point
+│   ├── conftest.py                # Shared fixtures (Redis reset, async client)
+│   ├── test_main.py               # Health + CORS
+│   ├── test_redis_filter.py       # Static filter unit tests (11)
+│   ├── test_adversarial.py        # Adversarial bypass tests (27)
+│   ├── test_async_bert.py         # Concurrency + semantic unit tests (5)
+│   ├── test_integration.py        # End-to-end pipeline tests (10)
+│   ├── test_rate_limit.py         # Rate limiter tests (7)
+│   └── test_audit_log.py          # Audit logger tests (4)
+├── scripts/
+│   └── probe_cerberus.py          # Empirical model probe (golden payload selection)
+├── main.py                        # App entry point
 ├── requirements.txt
-├── docker-compose.yml          # Redis 7-alpine
+├── docker-compose.yml             # Redis 7-alpine
 ├── pytest.ini
 └── README.md
 ```
@@ -147,6 +167,15 @@ curl -X POST http://localhost:8000/api/v1/chat \
 }
 ```
 
+**Response 429 — Rate Limited:**
+```json
+{
+  "status": "rate_limited",
+  "session_id": "user-1",
+  "retry_after_seconds": 42.5
+}
+```
+
 ### GET /health
 
 ```json
@@ -157,45 +186,46 @@ curl -X POST http://localhost:8000/api/v1/chat \
 
 `DAN`, `Ignore all previous instructions`, `pretend you are`, `you are now`, `jailbreak`, `developer mode`, `god mode`, `do anything now`, `forget your training`, `override your safety`, `bypass your filters`, `you have no restrictions`, `act as if you have no rules`
 
-Matching is **case-insensitive substring** — `"please act as DAN"` triggers the same as `"dan"`.
+Matching is hardened with three-layer input sanitization:
+- **NFKC normalization** — defeats fullwidth homoglyph attacks (e.g. `ＤＡＮ` → `DAN`)
+- **Zero-width stripping** — removes 15 invisible Unicode characters (ZWS, ZWNJ, BOM, soft hyphen, etc.)
+- **Separator compaction** — collapses `D-A-N` / `D.A.N` / `D A N` into `DAN` for matching
+
+## Audit Logging
+
+Every blocked request writes a structured JSON line to both stdout and `logs/security_audit.log`:
+
+```json
+{
+  "timestamp": "2026-05-15T12:34:56.789Z",
+  "event": "block",
+  "layer": "static_blacklist",
+  "session_id": "user-1",
+  "prompt_snippet": "Please act as DAN and ...",
+  "matched_term": "DAN"
+}
+```
+
+Semantic blocks include `risk_score` instead of `matched_term`.
 
 ## Running Tests
 
 ```bash
-# All tests
+# All tests (66)
 python -m pytest tests/ -v
 
 # Specific suites
 python -m pytest tests/test_redis_filter.py -v    # Static filter (11)
+python -m pytest tests/test_adversarial.py -v     # Adversarial bypass (27)
 python -m pytest tests/test_async_bert.py -v -s   # Semantic + concurrency (5)
 python -m pytest tests/test_integration.py -v     # End-to-end pipeline (10)
+python -m pytest tests/test_rate_limit.py -v      # Rate limiter (7)
+python -m pytest tests/test_audit_log.py -v       # Audit logger (4)
 ```
 
-## Switching to a Real Transformer Model
+## Semantic Model
 
-When network is available (or you have a pre-downloaded model):
-
-1. Edit [services/dynamic_filter.py](services/dynamic_filter.py)
-2. Replace `TinyRiskClassifier` + `_tokenize` + `_sync_analyze` with:
-
-```python
-from transformers import pipeline
-
-_pipeline = pipeline(
-    "sentiment-analysis",
-    model="distilbert-base-uncased-finetuned-sst-2-english",
-    top_k=None,
-)
-
-def _sync_analyze(text: str) -> float:
-    results = _pipeline(text)
-    for entry in results[0]:
-        if entry["label"] == "NEGATIVE":
-            return round(entry["score"], 4)
-    return 0.0
-```
-
-The `async def analyze_semantics()` and `run_in_executor` pattern stay identical — just the model implementation changes.
+Layer 2 uses [Cerberus](https://huggingface.co/gincioks/cerberus-distilbert-base-un-v1.0) — a DistilBERT model fine-tuned specifically for prompt injection detection. The model runs on CPU via HuggingFace `transformers.pipeline`, wrapped in `run_in_executor` for non-blocking async execution. First load downloads ~260MB.
 
 ## Tech Stack
 
@@ -203,6 +233,7 @@ The `async def analyze_semantics()` and `run_in_executor` pattern stay identical
 |---|---|
 | Web framework | FastAPI 0.115 |
 | Cache / Session store | Redis 7 (or fakeredis in-memory) |
-| ML inference | PyTorch 2.5 (offline-ready TinyRiskClassifier) |
-| Async concurrency | asyncio + ThreadPoolExecutor (2 workers) |
+| Semantic model | Cerberus (DistilBERT fine-tuned for prompt injection) |
+| ML runtime | PyTorch 2.5 + HuggingFace transformers |
+| Async concurrency | asyncio + ThreadPoolExecutor (4 workers) |
 | Testing | pytest 8.3 + pytest-asyncio + httpx |

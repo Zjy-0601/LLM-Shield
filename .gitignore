@@ -16,6 +16,9 @@ venv/
 # Docker
 redis_data/
 
+# Logs
+logs/
+
 # OS
 .DS_Store
 Thumbs.db
