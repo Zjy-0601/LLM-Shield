@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from api.routes.chat_router import router as chat_router
 from core.config import settings
@@ -18,7 +19,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="LLM-Shield",
-    description="A multi-layer guard for LLM inputs and outputs",
+    description="A multi-layer guard for LLM inputs — rate limiting + static blacklist + semantic analysis",
     version="0.1.0",
     lifespan=lifespan,
 )
@@ -39,6 +40,9 @@ app.include_router(chat_router)
 async def health_check():
     return {"status": "ok", "service": "LLM-Shield"}
 
+
+# Mount static frontend AFTER all API routes — must be the last route registration
+app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
 
 if __name__ == "__main__":
     import uvicorn

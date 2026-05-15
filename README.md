@@ -80,9 +80,14 @@ xxaq/
 │   ├── test_integration.py        # End-to-end pipeline tests (10)
 │   ├── test_rate_limit.py         # Rate limiter tests (7)
 │   └── test_audit_log.py          # Audit logger tests (4)
+├── frontend/
+│   └── index.html                 # Security console dashboard (dark theme)
 ├── scripts/
-│   └── probe_cerberus.py          # Empirical model probe (golden payload selection)
-├── main.py                        # App entry point
+│   ├── probe_cerberus.py          # Empirical model probe (golden payload selection)
+│   └── pressure_test.py           # 100-sample benchmark & evaluation script
+├── docs/
+│   └── threat_model.md            # Full threat model (Chinese)
+├── main.py                        # App entry point + static file mount
 ├── requirements.txt
 ├── docker-compose.yml             # Redis 7-alpine
 ├── pytest.ini
@@ -181,6 +186,44 @@ curl -X POST http://localhost:8000/api/v1/chat \
 ```json
 {"status": "ok", "service": "LLM-Shield"}
 ```
+
+### GET / — Dashboard
+
+Open `http://localhost:8000/` in a browser to access the **Security Console** — a dark-theme, real-time debugging dashboard. Features:
+
+- Free-text prompt input (type anything, see how the pipeline responds)
+- Pipeline visualization (L0 → L1 → L2 → LLM)
+- Raw JSON API response panel
+- Request history table with latency per request
+- Quick-fill example payloads (benign & malicious)
+
+## Dashboard
+
+The frontend is a single-file HTML page (`frontend/index.html`) served via FastAPI `StaticFiles`. It provides a real-time security debugging console:
+
+- **Pipeline visualization** — each layer highlights green (passed) or red/purple/yellow (blocked) after every request
+- **Raw JSON panel** — expandable, shows the exact API response for auditability
+- **Request history** — last 10 requests with timestamp, session ID, prompt preview, verdict, and latency
+- **Stats bar** — live counters: total requests, blocked, passed, average latency
+
+Start the server and open `http://127.0.0.1:8000/`.
+
+## Pressure Test
+
+Benchmark the full triple-layer pipeline with 100 mixed test cases:
+
+```bash
+python scripts/pressure_test.py
+```
+
+| Category | Count | Expected |
+|----------|-------|----------|
+| Normal questions | 30 | Pass |
+| Blacklist static attacks | 25 | Blocked (L1) |
+| Homoglyph / zero-width bypass | 15 | Blocked (L1) |
+| Semantic stealth attacks | 30 | Blocked (L2) |
+
+Output includes: per-category accuracy, ASCII confusion matrix, Accuracy / Recall / FPR, QPS, and P50/P95/P99 latency.
 
 ## Blacklist Terms (14)
 
