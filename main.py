@@ -1,0 +1,46 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from api.routes.chat_router import router as chat_router
+from core.config import settings
+from core.redis_client import get_redis
+from services.static_filter import init_blacklist
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    redis = await get_redis()
+    await init_blacklist(redis)
+    yield
+
+
+app = FastAPI(
+    title="LLM-Shield",
+    description="A multi-layer guard for LLM inputs and outputs",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+app.include_router(chat_router)
+
+
+@app.get("/health")
+async def health_check():
+    return {"status": "ok", "service": "LLM-Shield"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
