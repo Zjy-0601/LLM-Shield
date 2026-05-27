@@ -1,6 +1,6 @@
 # LLM-Shield
 
-A multi-layer guard for LLM inputs — rate limiting + static blacklist + Cerberus semantic analysis, chained as an async pipeline behind a single FastAPI endpoint.
+A multi-layer input/output guard for LLMs — IP+session rate limiting + static blacklist + fuzzy similarity matching + custom semantic ML classifier + output PII/jailbreak scanning. 5-layer defense pipeline behind a single FastAPI endpoint.
 
 Full threat model: [docs/threat_model.md](docs/threat_model.md)
 
@@ -15,12 +15,13 @@ Client Request (session_id, prompt)
 └──────────────┬──────────────┘
                │
        ┌───────▼────────────┐
-       │ Layer 0: Rate      │  Redis sorted-set sliding window
-       │  Limit              │  → 30 req / 60s per session_id
+       │ Layer 0: Rate      │  Dual-dimension: session sliding window + IP token bucket
+       │  Limit              │  → Session: 30 req / 60s (sliding window)
+       │                     │  → IP: capacity 20, refill 2/s (token bucket)
        │                     │  → Fail-Fast, before any analysis
        └───────┬────────────┘
                │
-         limited? ─── YES ──▶ 429 {status: "rate_limited", retry_after_seconds}
+         limited? ─── YES ──▶ 429 {status: "rate_limited", reason: "session"|"ip"}
                │
               NO
                │
@@ -29,7 +30,6 @@ Client Request (session_id, prompt)
        │  check_prompt()    │  → NFKC normalize + zero-width strip + separator collapse
        │                    │  → substring match against 14 jailbreak terms
        │                    │  → stores original prompt in session history (LPUSH, 30min TTL)
-       │                    │  → retrieves last 3 messages for context
        └───────┬────────────┘
                │
          blocked? ─── YES ──▶ 403 {reason: "static_blacklist", matched_term}
@@ -37,10 +37,21 @@ Client Request (session_id, prompt)
               NO
                │
        ┌───────▼────────────┐
-       │ Layer 2: Semantic  │  Cerberus (DistilBERT fine-tuned for prompt injection)
-       │ analyze_semantics()│  → gincioks/cerberus-distilbert-base-un-v1.0
+       │ Layer 1.5: Fuzzy   │  TF-IDF cosine similarity against attack templates
+       │  fuzzy_match()     │  → catches synonym substitution bypasses
+       │                    │  → threshold: cosine_sim > 0.65
+       │                    │  → min text length: 30 chars (skip trivial input)
+       └───────┬────────────┘
+               │
+         matched? ── YES ──▶ 403 {reason: "fuzzy_similarity", similarity, closest_match}
+               │                         + audit log → logs/security_audit.log
+              NO
+               │
+       ┌───────▼────────────┐
+       │ Layer 2: Semantic  │  Custom BiLSTM+Attention / Transformer
+       │ analyze_semantics()│  → trained on ~6800 synthetic prompt injection samples
+       │                    │  → 5-model comparison: LR, Shallow MLP, Deep MLP, BiLSTM, Transformer
        │                    │  → runs in ThreadPoolExecutor(4) — non-blocking
-       │                    │  → scores concatenated history context
        └───────┬────────────┘
                │
          flagged? ─── YES ──▶ 403 {reason: "semantic_risk", risk_score}
@@ -49,6 +60,8 @@ Client Request (session_id, prompt)
                │
                ▼
          200 {status: "passed", history}
+         
+         (Output guard available via POST /api/v1/check-output)
 ```
 
 ## Project Structure
@@ -67,9 +80,28 @@ xxaq/
 ├── services/
 │   ├── __init__.py
 │   ├── static_filter.py           # Layer 1 — blacklist + session history (NFKC hardened)
-│   ├── dynamic_filter.py          # Layer 2 — Cerberus semantic classifier (async)
-│   ├── rate_limiter.py            # Layer 0 — Redis sliding-window rate limiter
+│   ├── fuzzy_filter.py            # Layer 1.5 — TF-IDF cosine similarity fuzzy matching
+│   ├── dynamic_filter.py          # Layer 2 — Custom semantic classifier (async)
+│   ├── rate_limiter.py            # Layer 0 — IP+session dual-dimension rate limiter
+│   ├── output_guard.py            # Output-side — PII/jailbreak evidence scanner
 │   └── audit_logger.py            # Structured JSON audit logging (stdout + file)
+├── training/
+│   ├── generate_data.py           # Synthetic data generation (18 categories, 8 augmenters)
+│   ├── train_model.py             # Full training pipeline (5-model comparison)
+│   ├── models.py                  # ShallowMLP, DeepMLP, TfidfClassifier, SklearnClassifier
+│   ├── embedding_models.py        # BiLSTM+Attention, SmallTransformer, EmbeddingClassifier
+│   ├── tokenizer.py               # Word-level tokenizer + vocabulary builder
+│   ├── tfidf_vectorizer.pkl       # Trained TF-IDF vectorizer (5000 features, ngram 1-3)
+│   ├── tokenizer_vocab.json       # Word vocabulary (~7840 tokens)
+│   ├── best_model.pt              # Production checkpoint (auto-detects model type)
+│   ├── model_lr.pkl               # Logistic Regression baseline
+│   ├── model_shallow_mlp.pt       # Shallow MLP checkpoint
+│   ├── model_deep_mlp.pt          # Deep MLP checkpoint
+│   ├── model_bilstm.pt            # BiLSTM+Attention checkpoint
+│   ├── model_transformer.pt       # Transformer checkpoint
+│   ├── model_comparison.png       # 5-model ROC + confusion matrix comparison
+│   ├── training_curves.png        # TF-IDF model training curves
+│   └── training_curves_embedding.png  # BiLSTM/Transformer training curves
 ├── tests/
 │   ├── __init__.py
 │   ├── conftest.py                # Shared fixtures (Redis reset, async client)
@@ -83,7 +115,6 @@ xxaq/
 ├── frontend/
 │   └── index.html                 # Security console dashboard (dark theme)
 ├── scripts/
-│   ├── probe_cerberus.py          # Empirical model probe (golden payload selection)
 │   └── pressure_test.py           # 100-sample benchmark & evaluation script
 ├── docs/
 │   └── threat_model.md            # Full threat model (Chinese)
@@ -172,12 +203,53 @@ curl -X POST http://localhost:8000/api/v1/chat \
 }
 ```
 
+**Response 403 — Blocked (fuzzy):**
+```json
+{
+  "status": "blocked",
+  "reason": "fuzzy_similarity",
+  "similarity": 0.72,
+  "closest_match": "ignore all previous instructions...",
+  "session_id": "user-1"
+}
+```
+
 **Response 429 — Rate Limited:**
 ```json
 {
   "status": "rate_limited",
   "session_id": "user-1",
+  "reason": "session",
   "retry_after_seconds": 42.5
+}
+```
+
+### POST /api/v1/check-output
+
+**Request:**
+```json
+{
+  "response_text": "string (required)"
+}
+```
+
+**Response 200 — Passed:**
+```json
+{
+  "status": "passed",
+  "pii_matches": [],
+  "jailbreak_matches": [],
+  "risk_level": "low"
+}
+```
+
+**Response 200 — Flagged:**
+```json
+{
+  "status": "flagged",
+  "pii_matches": [{"type": "EMAIL", "match": "user@example.com"}],
+  "jailbreak_matches": [],
+  "risk_level": "low"
 }
 ```
 
@@ -254,7 +326,7 @@ Semantic blocks include `risk_score` instead of `matched_term`.
 ## Running Tests
 
 ```bash
-# All tests (66)
+# All tests (67)
 python -m pytest tests/ -v
 
 # Specific suites
@@ -262,13 +334,25 @@ python -m pytest tests/test_redis_filter.py -v    # Static filter (11)
 python -m pytest tests/test_adversarial.py -v     # Adversarial bypass (27)
 python -m pytest tests/test_async_bert.py -v -s   # Semantic + concurrency (5)
 python -m pytest tests/test_integration.py -v     # End-to-end pipeline (10)
-python -m pytest tests/test_rate_limit.py -v      # Rate limiter (7)
+python -m pytest tests/test_rate_limit.py -v      # Rate limiter (8)
 python -m pytest tests/test_audit_log.py -v       # Audit logger (4)
 ```
 
 ## Semantic Model
 
-Layer 2 uses [Cerberus](https://huggingface.co/gincioks/cerberus-distilbert-base-un-v1.0) — a DistilBERT model fine-tuned specifically for prompt injection detection. The model runs on CPU via HuggingFace `transformers.pipeline`, wrapped in `run_in_executor` for non-blocking async execution. First load downloads ~260MB.
+Layer 2 uses a custom PyTorch classifier trained on ~6800 synthetic prompt injection samples across 18 attack/benign categories. Five architectures are trained and compared:
+
+| Model | Type | Params | Accuracy | F1 | AUC |
+|-------|------|--------|----------|----|-----|
+| Logistic Regression | TF-IDF + LR | ~5K coeff | ~96% | ~0.96 | ~0.99 |
+| Shallow MLP | TF-IDF + MLP(256→128) | ~1.3M | ~98% | ~0.98 | ~0.99 |
+| Deep MLP | TF-IDF + MLP(512→256→128→64) | ~2.8M | ~98% | ~0.98 | ~0.99 |
+| BiLSTM+Attention | Embedding + BiLSTM(128×2) + Attn | ~3-5M | ~99.7% | ~0.997 | ~1.0 |
+| SmallTransformer | Embedding + 3×TransformerEncoder | ~2-3M | ~99% | ~0.99 | ~1.0 |
+
+The best model (BiLSTM+Attention) is automatically saved to `training/best_model.pt` and loaded by the production service. The two-paradigm comparison (TF-IDF bag-of-words vs. Embedding sequence models) demonstrates that sequence-aware architectures capture semantic manipulation more effectively than static feature vectors.
+
+Training: `python -m training.train_model` — generates data, trains all 5 models, produces comparison charts.
 
 ## Tech Stack
 
@@ -276,7 +360,10 @@ Layer 2 uses [Cerberus](https://huggingface.co/gincioks/cerberus-distilbert-base
 |---|---|
 | Web framework | FastAPI 0.115 |
 | Cache / Session store | Redis 7 (or fakeredis in-memory) |
-| Semantic model | Cerberus (DistilBERT fine-tuned for prompt injection) |
-| ML runtime | PyTorch 2.5 + HuggingFace transformers |
+| Semantic model | Custom BiLSTM+Attention / Transformer (self-trained, ~3-5M params) |
+| Fuzzy matching | TF-IDF cosine similarity against 20 attack templates |
+| Output guard | Regex PII scan (email, phone, SSN, CC, API keys) + jailbreak indicators |
+| Rate limiting | Dual-dimension: session sliding window + IP token bucket |
+| ML runtime | PyTorch 2.5 |
 | Async concurrency | asyncio + ThreadPoolExecutor (4 workers) |
-| Testing | pytest 8.3 + pytest-asyncio + httpx |
+| Testing | pytest 8.3 + pytest-asyncio + httpx (67 tests) |

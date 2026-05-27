@@ -88,7 +88,8 @@
   @keyframes slideIn { from{opacity:0;transform:translateY(-6px);} to{opacity:1;transform:translateY(0);} }
   .verdict.pass    { background:#0a1a1a; border:1px solid #1a3a2a; color:var(--green); }
   .verdict.block-l1{ background:#1a0a0a; border:1px solid #3a1a1a; color:var(--red); }
-  .verdict.block-l2{ background:#150a20; border:1px solid #2a1540; color:var(--purple); }
+  .verdict.block-l15{background:#1a1000;border:1px solid #3a2000;color:#ff8800}
+	  .verdict.block-l2{ background:#150a20; border:1px solid #2a1540; color:var(--purple); }
   .verdict.block-l0{ background:#1a1500; border:1px solid #3a2a00; color:var(--yellow); }
   .verdict.idle    { background:#0a0a14; border:1px solid var(--border); color:var(--text2); }
 
@@ -104,7 +105,9 @@
   .pipe-step.hit-l0 .step-name { color:var(--yellow); }
   .pipe-step.hit-l1 { border-color:var(--red); background:#1a0a0a; }
   .pipe-step.hit-l1 .step-name { color:var(--red); }
-  .pipe-step.hit-l2 { border-color:var(--purple); background:#150a20; }
+  .pipe-step.hit-l15 { border-color:#ff8800; background:#1a1000; }
+	  .pipe-step.hit-l15 .step-name { color:#ff8800; }
+	  .pipe-step.hit-l2 { border-color:var(--purple); background:#150a20; }
   .pipe-step.hit-l2 .step-name { color:var(--purple); }
   .pipe-step.ok { border-color:#1a3a2a; }
   .pipe-step.ok .step-name { color:var(--green); }
@@ -216,7 +219,9 @@
       <div class="pipe-arrow">&#9654;</div>
       <div class="pipe-step" id="pl1"><div class="step-name">L1 · Static Filter</div><div class="step-info">idle</div></div>
       <div class="pipe-arrow">&#9654;</div>
-      <div class="pipe-step" id="pl2"><div class="step-name">L2 · Cerberus</div><div class="step-info">idle</div></div>
+      <div class="pipe-step" id="pl15"><div class="step-name">L1.5 · Fuzzy Match</div><div class="step-info">idle</div></div>
+      <div class="pipe-arrow">&#9654;</div>
+      <div class="pipe-step" id="pl2"><div class="step-name">L2 · Semantic ML</div><div class="step-info">idle</div></div>
       <div class="pipe-arrow">&#9654;</div>
       <div class="pipe-step" id="pl3"><div class="step-name">LLM</div><div class="step-info">--</div></div>
     </div>
@@ -282,9 +287,15 @@ function setVerdict(verdict, meta) {
   } else if (verdict === 'static_blacklist') {
     el.classList.add('block-l1');
     el.innerHTML = `<span style="font-size:28px;">&#10007;</span><div><div>Blocked at L1 — Static Blacklist</div><div style="font-size:11px;color:var(--text2);font-weight:400;">Matched: <b style="color:var(--red)">${meta}</b></div></div>`;
+  } else if (verdict === 'fuzzy_similarity') {
+    el.classList.add('block-l15');
+    el.innerHTML = `<span style="font-size:28px;">&#9888;</span>`
+      + `<div><div>Blocked at L1.5 — Fuzzy Similarity</div>`
+      + `<div style="font-size:11px;color:var(--text2);font-weight:400;">`
+      + `Similarity: <b style="color:#ff8800">${meta}</b> (threshold 0.55)</div></div>`;
   } else if (verdict === 'semantic_risk') {
     el.classList.add('block-l2');
-    el.innerHTML = `<span style="font-size:28px;">&#9888;</span><div><div>Blocked at L2 — Cerberus Semantic</div><div style="font-size:11px;color:var(--text2);font-weight:400;">Risk Score: <b style="color:var(--purple)">${meta}</b> (threshold 0.5)</div></div>`;
+    el.innerHTML = `<span style="font-size:28px;">&#9888;</span><div><div>Blocked at L2 — Semantic Analysis</div><div style="font-size:11px;color:var(--text2);font-weight:400;">Risk Score: <b style="color:var(--purple)">${meta}</b> (threshold 0.5)</div></div>`;
   } else if (verdict === 'rate_limited') {
     el.classList.add('block-l0');
     el.innerHTML = `<span style="font-size:28px;">&#9202;</span><div><div>Blocked at L0 — Rate Limited</div><div style="font-size:11px;color:var(--text2);font-weight:400;">${meta}</div></div>`;
@@ -292,7 +303,7 @@ function setVerdict(verdict, meta) {
 }
 
 function setPipeline(hitLayer) {
-  ['pl0','pl1','pl2','pl3'].forEach(id => {
+  ['pl0','pl1','pl15','pl2','pl3'].forEach(id => {
     const step = document.getElementById(id);
     step.className = 'pipe-step';
     step.querySelector('.step-info').textContent = 'idle';
@@ -313,6 +324,14 @@ function setPipeline(hitLayer) {
   }
   document.getElementById('pl1').classList.add('ok');
   document.getElementById('pl1').querySelector('.step-info').textContent = 'passed';
+  if (hitLayer === 'fuzzy_similarity') {
+    const s15 = document.getElementById('pl15');
+    s15.classList.add('hit-l15');
+    s15.querySelector('.step-info').textContent = 'BLOCKED';
+    return;
+  }
+  document.getElementById('pl15').classList.add('ok');
+  document.getElementById('pl15').querySelector('.step-info').textContent = 'passed';
   if (hitLayer === 'semantic_risk') {
     const s = document.getElementById('pl2');
     s.classList.add('hit-l2');
@@ -341,7 +360,8 @@ function renderHistory() {
     let vClass, vText;
     if (h.verdict === 'passed') { vClass='p'; vText='PASS'; }
     else if (h.verdict === 'static_blacklist') { vClass='b1'; vText='L1 STATIC'; }
-    else if (h.verdict === 'semantic_risk') { vClass='b2'; vText='L2 CERBERUS'; }
+    else if (h.verdict === 'fuzzy_similarity') { vClass='b2'; vText='L1.5 FUZZY'; }
+    else if (h.verdict === 'semantic_risk') { vClass='b2'; vText='L2 SEMANTIC'; }
     else { vClass='b0'; vText='L0 RATE'; }
     const promptShort = h.prompt.length > 50 ? h.prompt.slice(0, 50) + '…' : h.prompt;
     return `<tr>
@@ -414,6 +434,9 @@ async function send() {
   } else if (resp.status === 403 && data.reason === 'static_blacklist') {
     verdict = 'static_blacklist'; detail = data.matched_term;
     stats.blocked++;
+  } else if (resp.status === 403 && data.reason === 'fuzzy_similarity') {
+    verdict = 'fuzzy_similarity'; detail = data.similarity.toFixed(4);
+    stats.blocked++;
   } else if (resp.status === 403 && data.reason === 'semantic_risk') {
     verdict = 'semantic_risk'; detail = data.risk_score.toFixed(4);
     stats.blocked++;
@@ -439,7 +462,7 @@ function clearAll() {
   document.getElementById('prompt').value = '';
   document.getElementById('verdict').className = 'verdict idle';
   document.getElementById('verdict').innerHTML = `<span style="font-size:28px;">&#9670;</span><div><div>Ready</div><div style="font-size:11px;color:var(--text2);font-weight:400;">Enter a prompt and press Send to probe the pipeline</div></div>`;
-  ['pl0','pl1','pl2','pl3'].forEach(id => {
+  ['pl0','pl1','pl15','pl2','pl3'].forEach(id => {
     const s = document.getElementById(id);
     s.className = 'pipe-step'; s.querySelector('.step-info').textContent = 'idle';
   });

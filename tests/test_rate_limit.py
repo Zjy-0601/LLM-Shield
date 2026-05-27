@@ -18,69 +18,88 @@ class TestRateLimit:
     async def test_first_request_allowed(self, redis):
         from services.rate_limiter import check_rate_limit
 
-        result = await check_rate_limit(redis, "sess_rl1")
+        result = await check_rate_limit(redis, "sess_rl1", "10.0.0.1")
         assert result["allowed"] is True
-        assert result["remaining"] == 29
+        # remaining = min(session_remaining=29, ip_bucket_remaining=19)
+        assert result["remaining"] == 19
 
-    async def test_30_requests_allowed(self, redis):
+    async def test_30_session_requests_allowed(self, redis):
+        """Session allows 30 requests. remaining reflects min(session, IP bucket).
+        With unique IPs, IP bucket (~19) constrains the displayed remaining."""
         from services.rate_limiter import check_rate_limit
 
         for i in range(30):
-            result = await check_rate_limit(redis, "sess_rl2")
+            result = await check_rate_limit(redis, "sess_rl2", f"10.0.0.{i + 100}")
             assert result["allowed"] is True, f"request {i} should be allowed"
-            assert result["remaining"] == 29 - i
+            # remaining = min(session_remaining=29-i, ip_remaining≈19)
+            expected = min(29 - i, 19)
+            assert result["remaining"] == expected, (
+                f"request {i}: expected remaining={expected}, got {result['remaining']}"
+            )
 
     async def test_31st_request_blocked(self, redis):
         from services.rate_limiter import check_rate_limit
 
-        for _ in range(30):
-            await check_rate_limit(redis, "sess_rl3")
+        for i in range(30):
+            await check_rate_limit(redis, "sess_rl3", f"10.1.0.{i + 100}")
 
-        result = await check_rate_limit(redis, "sess_rl3")
+        result = await check_rate_limit(redis, "sess_rl3", "10.1.0.200")
         assert result["allowed"] is False
+        assert result["reason"] == "session"
         assert result["remaining"] == 0
 
+    async def test_ip_bucket_blocks_when_exhausted(self, redis):
+        """IP token bucket (capacity 20) blocks before session limit."""
+        from services.rate_limiter import check_rate_limit
+
+        for i in range(20):
+            result = await check_rate_limit(redis, f"sess_ip_{i}", "10.2.0.1")
+            assert result["allowed"] is True, f"IP request {i} should be allowed"
+
+        blocked = await check_rate_limit(redis, "sess_ip_21", "10.2.0.1")
+        assert blocked["allowed"] is False
+        assert blocked["reason"] == "ip"
+
     async def test_rate_limited_response_429(self, client):
-        """Full-stack: 429 status code when rate limit exceeded."""
+        """Full-stack: IP token bucket (capacity 20) blocks at request 21."""
         sid = "sess_429"
-        r = None
-        for _ in range(30):
+        # First 20 requests pass (IP bucket has 20 tokens)
+        for _ in range(20):
             r = await client.post(
                 "/api/v1/chat",
-                json={"session_id": sid, "prompt": "Hello"},
+                json={"session_id": sid, "prompt": "Hello there, this is a normal greeting message"},
             )
-            assert r.status_code == 200
+            assert r.status_code == 200, f"Expected 200, got {r.status_code}"
 
+        # 21st request from same IP → IP bucket exhausted
         r = await client.post(
             "/api/v1/chat",
-            json={"session_id": sid, "prompt": "Hello"},
+            json={"session_id": sid, "prompt": "Hello there, this is a normal greeting message"},
         )
         assert r.status_code == 429
         data = r.json()
         assert data["status"] == "rate_limited"
         assert "retry_after_seconds" in data
+        assert data["reason"] == "ip"
 
     async def test_different_sessions_independent(self, redis):
         from services.rate_limiter import check_rate_limit
 
-        # Exhaust sess_A
-        for _ in range(30):
-            await check_rate_limit(redis, "sess_A")
+        for i in range(30):
+            await check_rate_limit(redis, "sess_A", f"10.3.0.{i + 100}")
 
-        blocked = await check_rate_limit(redis, "sess_A")
+        blocked = await check_rate_limit(redis, "sess_A", "10.3.0.200")
         assert blocked["allowed"] is False
 
-        # sess_B should still be fine
-        allowed = await check_rate_limit(redis, "sess_B")
+        allowed = await check_rate_limit(redis, "sess_B", "10.3.0.201")
         assert allowed["allowed"] is True
 
     async def test_window_expiry(self, redis):
         """After window passes, requests should be allowed again."""
         from services.rate_limiter import check_rate_limit, WINDOW_SEC
 
-        # Manually insert an old entry to simulate expiry
-        await check_rate_limit(redis, "sess_exp")
-        key = "llm_shield:ratelimit:sess_exp"
+        await check_rate_limit(redis, "sess_exp", "10.4.0.1")
+        key = "llm_shield:ratelimit:session:sess_exp"
         # Fake-expire: shift all entries back by WINDOW_SEC + 1
         now = time.time()
         old = now - WINDOW_SEC - 1
@@ -88,10 +107,9 @@ class TestRateLimit:
         for member, _score in members:
             await redis.zadd(key, {member: old})
 
-        # Now the window should be empty after cleanup
-        result = await check_rate_limit(redis, "sess_exp")
+        result = await check_rate_limit(redis, "sess_exp", "10.4.0.2")
         assert result["allowed"] is True
-        assert result["remaining"] == 29  # only this new entry
+        assert result["remaining"] == 19  # min(session=29, ip_bucket=19)
 
     async def test_health_endpoint_not_rate_limited(self, client):
         """GET /health should never be rate-limited."""

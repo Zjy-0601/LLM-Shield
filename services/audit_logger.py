@@ -54,7 +54,7 @@ def log_block(
         layer: ``"static_blacklist"`` or ``"semantic_risk"``.
         prompt_snippet: First 120 chars of the offending prompt.
         matched_term: The blacklist term that matched (static only).
-        risk_score: The Cerberus risk score (semantic only).
+        risk_score: The semantic risk score from the custom classifier.
     """
     entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
