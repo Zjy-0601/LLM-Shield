@@ -19,7 +19,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="LLM-Shield",
-    description="A multi-layer guard for LLM inputs — rate limiting + static blacklist + semantic analysis",
+    description="5-layer defense: rate limiting + static blacklist + fuzzy similarity + semantic ML + output guard",
     version="0.1.0",
     lifespan=lifespan,
 )

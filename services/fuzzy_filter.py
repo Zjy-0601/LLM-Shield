@@ -75,7 +75,7 @@ def fuzzy_match(text: str, threshold: float = 0.65) -> dict:
 
     Args:
         text: The input prompt to check.
-        threshold: Cosine similarity threshold (0.55 default).
+        threshold: Cosine similarity threshold (0.65 default).
 
     Returns:
         matched: True if similarity exceeds threshold.

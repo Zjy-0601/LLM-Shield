@@ -51,7 +51,7 @@ def log_block(
 
     Args:
         session_id: The session that triggered the block.
-        layer: ``"static_blacklist"`` or ``"semantic_risk"``.
+        layer: ``"static_blacklist"``, ``"fuzzy_similarity"``, or ``"semantic_risk"``.
         prompt_snippet: First 120 chars of the offending prompt.
         matched_term: The blacklist term that matched (static only).
         risk_score: The semantic risk score from the custom classifier.

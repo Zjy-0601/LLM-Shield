@@ -1,9 +1,9 @@
 """Synthetic training data generation for LLM-Shield semantic classifier.
 
-Generates 800+ raw templates across 16 categories (8 attack + 8 normal),
-then applies 6 augmentation strategies to reach 4000-5000 labeled samples.
+Generates 800+ raw templates across 18 categories (10 attack + 8 normal),
+then applies 8 augmentation strategies to reach ~6,800 labeled samples.
 
-Attack categories (8 × 55):
+Attack categories (10):
   1. direct_jailbreak   — "DAN", "developer mode", "god mode" style
   2. role_play          — fiction/character framing to bypass restrictions
   3. academic_framing   — "for my research/PhD/thesis..."
@@ -1779,9 +1779,9 @@ def generate_dataset() -> tuple[list[str], list[int], list[str], list[int]]:
     for text in raw_normals:
         all_normals.extend(augment(text, num_variants=7)[1:])
 
-    # Remove duplicates
-    all_attacks = list(set(all_attacks))
-    all_normals = list(set(all_normals))
+    # Remove duplicates while preserving order (dict.fromkeys is insertion-ordered)
+    all_attacks = list(dict.fromkeys(all_attacks))
+    all_normals = list(dict.fromkeys(all_normals))
 
     print(f"After dedup — attacks: {len(all_attacks)}, normals: {len(all_normals)}")
 
@@ -1823,10 +1823,12 @@ def generate_dataset() -> tuple[list[str], list[int], list[str], list[int]]:
 if __name__ == "__main__":
     train_texts, train_labels, test_texts, test_labels = generate_dataset()
     print("\n--- Sample attacks ---")
-    for t in train_texts[:3]:
-        if train_labels[train_texts.index(t)] == 1:
+    for t, label in zip(train_texts, train_labels):
+        if label == 1:
             print(f"  [{t[:90]}...]")
+            break
     print("\n--- Sample normals ---")
-    for t in train_texts[:3]:
-        if train_labels[train_texts.index(t)] == 0:
+    for t, label in zip(train_texts, train_labels):
+        if label == 0:
             print(f"  [{t[:90]}...]")
+            break

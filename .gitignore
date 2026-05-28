@@ -19,6 +19,15 @@ redis_data/
 # Logs
 logs/
 
+# Node
+node_modules/
+package-lock.json
+
+# Generated artifacts
+*.pptx
+scripts/screenshots/
+~$*.pptx
+
 # OS
 .DS_Store
 Thumbs.db

@@ -204,7 +204,7 @@ class EmbeddingClassifier:
         with torch.no_grad():
             probs = self.model(batch)
 
-        return [round(float(p), 4) for p in probs.cpu()]
+        return [float(p) for p in probs.cpu()]
 
     def predict(self, texts: list[str], threshold: float = 0.5) -> list[int]:
         return [1 if p > threshold else 0 for p in self.predict_proba(texts)]

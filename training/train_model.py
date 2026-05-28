@@ -31,7 +31,6 @@ from typing import Tuple
 
 import joblib
 import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -139,7 +138,7 @@ def train_pytorch_model(
     X_train, y_train = X_train.to(DEVICE), y_train.to(DEVICE)
     X_val, y_val = X_val.to(DEVICE), y_val.to(DEVICE)
 
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
     criterion = nn.BCELoss()
 
     train_losses, val_losses = [], []
@@ -399,60 +398,6 @@ def plot_training_curves(
     print(f"  Training curves saved to {save_path}")
 
 
-def plot_model_comparison(
-    results: dict,
-    X_test: np.ndarray,
-    y_test: np.ndarray,
-    save_path: str,
-):
-    """Plot ROC curves and confusion matrices for all models."""
-    fig = plt.figure(figsize=(16, 10))
-    fig.suptitle("Model Comparison — Semantic Attack Detection", fontsize=14, fontweight="bold")
-
-    # Left: ROC curves
-    ax_roc = fig.add_subplot(2, 3, (1, 3))
-    colors = {"LR Baseline": "#3498db", "Shallow MLP": "#2ecc71", "Deep MLP": "#e74c3c"}
-
-    for name in ["LR Baseline", "Shallow MLP", "Deep MLP"]:
-        if name not in results:
-            continue
-        preds_test = results[name]["preds_test"]
-        fpr, tpr, _ = roc_curve(y_test, preds_test)
-        auc = roc_auc_score(y_test, preds_test)
-        ax_roc.plot(fpr, tpr, linewidth=2, label=f"{name} (AUC={auc:.4f})", color=colors[name])
-
-    ax_roc.plot([0, 1], [0, 1], "k--", alpha=0.3, label="Random (AUC=0.5)")
-    ax_roc.set_xlabel("False Positive Rate")
-    ax_roc.set_ylabel("True Positive Rate")
-    ax_roc.set_title("ROC Curves")
-    ax_roc.legend(loc="lower right")
-    ax_roc.grid(True, alpha=0.3)
-
-    # Right: Confusion matrices
-    for idx, name in enumerate(["LR Baseline", "Shallow MLP", "Deep MLP"]):
-        if name not in results:
-            continue
-        ax = fig.add_subplot(2, 3, idx + 4)
-        cm = confusion_matrix(y_test, (results[name]["preds_test"] > 0.5).astype(int))
-        im = ax.imshow(cm, cmap="Blues", vmin=0)
-        ax.set_title(f"{name}\nAcc={results[name]['acc']:.3f}  F1={results[name]['f1']:.3f}")
-        ax.set_xticks([0, 1])
-        ax.set_yticks([0, 1])
-        ax.set_xticklabels(["Benign", "Attack"])
-        ax.set_yticklabels(["Benign", "Attack"])
-        ax.set_ylabel("True")
-        ax.set_xlabel("Predicted")
-        for i in range(2):
-            for j in range(2):
-                ax.text(j, i, str(cm[i, j]), ha="center", va="center",
-                        fontsize=14, fontweight="bold",
-                        color="white" if cm[i, j] > cm.max() / 2 else "black")
-
-    plt.tight_layout()
-    fig.savefig(save_path, dpi=120, bbox_inches="tight")
-    print(f"  Model comparison saved to {save_path}")
-
-
 def plot_training_curves_embedding(
     bilstm_hist: tuple,
     transformer_hist: tuple,
@@ -585,6 +530,7 @@ def plot_model_comparison_5models(
 
 
 def main():
+    matplotlib.use("Agg")
     print("=" * 72)
     print("  LLM-Shield Semantic Model Training (5-Model Comparison)")
     print(f"  Device: {DEVICE}")
