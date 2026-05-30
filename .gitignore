@@ -28,6 +28,18 @@ package-lock.json
 scripts/screenshots/
 ~$*.pptx
 
+# Generated model checkpoints (safetensors + metadata)
+training/*.safetensors
+training/best_model.json
+training/model_*.json
+training/best_model.pkl
+training/*.bin
+
+# Downloaded pretrained models (large files)
+training/bert-base-uncased/
+bert_model_cache/
+bert-base-uncased-local/
+
 # OS
 .DS_Store
 Thumbs.db

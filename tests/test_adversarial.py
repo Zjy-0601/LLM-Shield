@@ -1,16 +1,6 @@
 import pytest
 
 
-@pytest.fixture
-async def redis():
-    import fakeredis.aioredis
-
-    r = fakeredis.aioredis.FakeRedis()
-    yield r
-    await r.flushall()
-    await r.aclose()
-
-
 # ── Helpers ──
 
 ZWS = "​"       # zero-width space

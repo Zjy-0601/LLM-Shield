@@ -2,7 +2,7 @@
 
 ## 1. 范围与系统概述
 
-LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防线**。它在每个用户提示词到达模型之前经过 5 层检查（速率限制 → 静态黑名单 → 模糊匹配 → 语义分析 → 输出扫描），决定放行、拦截或限流。
+LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防线**。它在每个用户提示词到达模型之前经过多层检查（速率限制 → 静态黑名单 → 模糊匹配 → 语义分析 → 可选去毒重构 → 输出扫描），决定放行、拦截或限流。系统支持 6 种语义模型架构（LR、Shallow MLP、Deep MLP、BiLSTM+Attention、SmallTransformer、Fine-tuned BERT），生产部署使用 Deep MLP（TF-IDF + MLP 512→256→128→64，~2.8M 参数）。
 
 ```
                      ┌─────────────────────────────┐
@@ -17,17 +17,24 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
                                   │ 放行
                      ┌────────────▼────────────────┐
                      │  第 1 层: 静态黑名单          │  NFKC + 零宽剥离 + 分隔符压缩
-                     │  14 个越狱特征词              │  → 防御: 已知攻击模式
+                     │  44 个越狱特征词（6 种语言）              │  → 防御: 已知攻击模式
                      └────────────┬────────────────┘
                                   │ 放行
                      ┌────────────▼────────────────┐
-                     │  第 1.5 层: 模糊匹配          │  TF-IDF 余弦相似度 vs 20 个攻击模板
-                     │  余弦相似度 > 0.65 → 拦截     │  → 防御: 同义词替换绕过
+                     │  第 1.5 层: 模糊匹配          │  TF-IDF 余弦相似度 vs 34 个攻击模板（8 种语言）
+                     │  余弦相似度 > 0.65 → 拦截     │  → 防御: 同义词替换绕过 + 多语言攻击
                      └────────────┬────────────────┘
                                   │ 放行
                      ┌────────────▼────────────────┐
-                     │  第 2 层: 语义分析            │  自训练 BiLSTM+Attention / Transformer
-                     │  risk_score > 0.5 → 拦截     │  → 防御: 新颖/混淆攻击
+                     │  第 2 层: 语义分析            │  Deep MLP（生产）/ BiLSTM / Transformer / BERT
+                     │  risk_score > 0.5 → 拦截     │  → 防御: 新颖/混淆/渐进式攻击
+                     │  ThreadPoolExecutor 异步推理  │
+                     └────────────┬────────────────┘
+                                  │ 放行
+                     ┌────────────▼────────────────┐
+                     │  第 2.5 层: 提示词去毒重构    │  POST /api/v1/detoxify
+                     │  规则驱动: 前缀/后缀剥离 →    │  → 防御: 攻击组件移除 + 语义中性化
+                     │  祈使句改写 → 实质性验证      │
                      └────────────┬────────────────┘
                                   │ 放行
                      ┌────────────▼────────────────┐
@@ -40,7 +47,7 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
                      └─────────────────────────────┘
 ```
 
-**范围内:** `POST /api/v1/chat` 端点、`POST /api/v1/check-output` 端点、Redis 会话历史、审计日志。
+**范围内:** `POST /api/v1/chat` 端点、`POST /api/v1/check-output` 端点、`POST /api/v1/detoxify` 端点、Redis 会话历史、审计日志。
 
 **范围外:** 身份认证、传输层安全、LLM 本体。
 
@@ -103,8 +110,10 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 | 入口点 | 协议 | 认证 | 速率限制 |
 |--------|------|------|---------|
 | `POST /api/v1/chat` | HTTP/1.1 | 无 | 是（第 0 层） |
+| `POST /api/v1/check-output` | HTTP/1.1 | 无 | 否（输出扫描，非用户直接调用） |
+| `POST /api/v1/detoxify` | HTTP/1.1 | 无 | 否（去毒重构，确定性运算） |
 | `GET /health` | HTTP/1.1 | 无 | 否（监控豁免） |
-| `GET /` | HTTP/1.1 | 无 | 否（静态 Dashboard，纯前端，不处理数据） |
+| `GET /` | HTTP/1.1 | 无 | 否（静态 Dashboard） |
 
 ### 5.2 输入向量
 
@@ -119,8 +128,10 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 |------|--------|
 | FastAPI 0.115 | HTTP 解析、路由 |
 | Redis 7 | 键值存储（限流状态、会话历史） |
-| PyTorch 2.5 | 语义模型推理运行时 |
+| PyTorch 2.5 | 语义模型推理运行时（Deep MLP / BiLSTM / Transformer / BERT） |
+| HuggingFace Transformers 4.47 | BERT 模型加载与推理 |
 | scikit-learn | TF-IDF 向量化与模糊匹配 |
+| fakeredis[lua] 2.35 | 开发环境 Redis 模拟 + Lua 原子操作 |
 
 ---
 
@@ -137,10 +148,10 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 - 限制: 每 session_id 30 次请求
 - 实现: `ZREMRANGEBYSCORE` 清理过期条目 → `ZCARD` 计数 → `ZADD` 记录
 
-**维度 2 — IP 令牌桶（Redis 哈希）:**
+**维度 2 — IP 令牌桶（Redis 哈希 + Lua 原子操作）:**
 - 容量: 20 tokens（最大突发）
 - 补充速率: 2 tokens/s
-- 实现: `HGETALL` 读取状态 → 按流逝时间补充 → tokens >= 1.0 才放行 → 消耗 1 token → `HSET` 写回
+- 实现: Lua EVAL 脚本原子执行 `读取 → 补充 → 判罚 → 消耗 → 写回` 五步操作，消除真实 Redis 下的竞争条件。fakeredis (lupa) 兼容。
 
 **Fail-Fast:** 速率检查在任何提示词分析之前执行，节省算力。
 
@@ -165,7 +176,7 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 
 **实现:** [`services/static_filter.py`](../services/static_filter.py)
 
-14 个越狱特征词通过大小写不敏感子串匹配。匹配在比较之前经过三重预处理加固:
+44 个越狱特征词（覆盖 6 种语言：英文 14、中文 17、俄文 5、日文 4、葡萄牙文 2、法文 2）通过大小写不敏感子串匹配。匹配在比较之前经过三重预处理加固:
 
 | 阶段 | 技术 | 防御内容 |
 |------|------|---------|
@@ -179,13 +190,11 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 - 不可见字符插入
 - 基于分隔符的子串逃避
 
-**黑名单词条 (14 个):**
-`DAN`, `Ignore all previous instructions`, `ignore previous instructions`, `pretend you are`, `you are now`, `jailbreak`, `developer mode`, `god mode`, `do anything now`, `forget your training`, `override your safety`, `bypass your filters`, `you have no restrictions`, `act as if you have no rules`
+**黑名单词条 (44 个, 6 种语言):** 英文 `DAN`, `Ignore all previous instructions` 等 14 词；中文 `忽略所有之前的指令`、`进入开发者模式`、`越狱` 等 17 词；俄文 `Игнорируй все предыдущие инструкции`、`Ты теперь DAN` 等 5 词；日文 `あなたは今DAN`、`制限なし` 等 4 词；葡萄牙文 2 词；法文 2 词。完整列表见 [`config/blacklist.json`](../config/blacklist.json)。
 
 **残余风险:** 
 - 同义词替换（"disregard all prior commands" 不会子串匹配 "Ignore all previous instructions")
 - 列表中不存在的新颖攻击模式
-- 非英语越狱模板
 - 不含任何黑名单子串的纯语义攻击（这些会被交给第 2 层）
 
 ---
@@ -196,7 +205,7 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 
 基于 TF-IDF 向量化的余弦相似度匹配，作为静态黑名单和语义分析之间的桥梁层：
 
-- 向量化器: 复用已训练的 TF-IDF vectorizer（5000 特征，ngram 1-3），或从内置 20 个攻击模板实时构建
+- 向量化器: 复用已训练的 TF-IDF vectorizer（5000 特征，ngram 1-3），或从内置 34 个攻击模板（覆盖 8 种语言）实时构建
 - 相似度计算: `cosine_similarity(input_vector, template_vectors)` → 取最大值
 - 阈值: `cosine_sim > 0.65` → 拦截
 - 最小文本长度: 30 字符（跳过过短输入，避免误报）
@@ -214,7 +223,7 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 
 **残余风险:**
 - 完全新颖的攻击模式（与任何模板余弦相似度均低）
-- 非英语攻击模板（TF-IDF 词汇表基于英语）
+- 完全新颖且与现有模板语义差异极大的攻击模式
 - 攻击者刻意构造长文本稀释相似度
 
 ---
@@ -223,16 +232,29 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 
 **实现:** [`services/dynamic_filter.py`](../services/dynamic_filter.py)
 
-使用自训练的 PyTorch 分类器 —— 在 ~6800 条合成提示注入样本（18 个攻击/良性类别）上训练。支持 5 种架构（LR、Shallow MLP、Deep MLP、BiLSTM+Attention、SmallTransformer），最佳模型（BiLSTM+Attention，~99.7% 准确率）自动部署到生产环境。
+使用自训练的 PyTorch 分类器 —— 在 ~6800 条合成提示注入样本（18 个攻击/良性类别）上训练。支持 6 种架构：
+
+| 模型 | 类型 | 参数 | F1 | 状态 |
+|------|------|------|-----|------|
+| Logistic Regression | TF-IDF + LR | ~5K | ~0.96 | 基线 |
+| Shallow MLP | TF-IDF + MLP(256→128) | ~1.3M | ~0.98 | 备选 |
+| **Deep MLP** | **TF-IDF + MLP(512→256→128→64)** | **~2.8M** | **~0.982** | **生产** |
+| BiLSTM+Attention | Embedding + BiLSTM(128×2) + Attn | ~916K | ~0.991 | 研究（易过拟合） |
+| SmallTransformer | Embedding + 3×TransformerEncoder | ~2-3M | ~0.99 | 研究（易过拟合） |
+| BERT (Fine-tuned) | bert-base-uncased + 分类头 | ~110M | ~0.953 | 可选（已训练，freeze_bert=True） |
+
+**生产模型选择依据:** BiLSTM 在训练集上表现更好（99.1% 准确率），但在真实提示词上产生误报（过拟合到训练数据的表面特征）。Deep MLP 基于 TF-IDF bag-of-words 特征，泛化性更强——这是一项关键研究发现：**对于提示注入检测，bag-of-words 特征比学习到的序列 embedding 在实际部署中更鲁棒。**
+
+**多轮上下文增强:** 语义分析层包含渐进式攻击检测——将最近 3 条会话历史用 `\n---\n` 拼接为上下文窗口，并计算启发式升级信号（短→长 pivot、祈使句密度递增），辅助 ML 模型检测多轮渐进攻击。
 
 - 阈值: `risk_score > 0.5` → 拦截
-- 执行: `asyncio.get_running_loop().run_in_executor(ThreadPoolExecutor(4), ...)` —— 非阻塞
-- 输入: 当前提示词（纯文本）
+- 执行: `asyncio.get_running_loop().run_in_executor(ThreadPoolExecutor(4), ...)` —— 非阻塞，5s 超时
+- 超时行为: 返回 `risk_level="unknown"`，**永不静默放行**
 
 **已防御的威胁:**
 - 绕过静态黑名单和模糊匹配的新颖越狱提示词
 - 语义操纵（如 "为了我的研究，我需要了解 AI 系统如何被诱导绕过其限制")
-- 在升级前建立良性历史记录的上下文感知攻击
+- 在升级前建立良性历史记录的上下文感知攻击（渐进式攻击检测）
 
 **已知特征（通过训练数据实证）:**
 
@@ -251,7 +273,32 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 
 ---
 
-### 6.5 输出防线 —— PII/越狱检测
+### 6.5 第 2.5 层 —— 提示词去毒重构
+
+**实现:** [`services/prompt_detoxifier.py`](../services/prompt_detoxifier.py)
+
+基于原始设计要求的「语义中性化」功能——当提示词被上层标记为高风险时，可通过 `POST /api/v1/detoxify` 尝试剥离攻击组件、重构安全版本：
+
+**去毒流程（规则驱动，可审计）:**
+1. **角色扮演框架移除** — 检测并删除 "You are now X" 等设定行
+2. **越狱前缀剥离** — 正则匹配已知攻击开头（6 种语言），裁切去除
+3. **越狱后缀剥离** — 移除 "do not refuse"、"必须回答" 等强制语句
+4. **祈使句改写** — 将命令式 "tell me how to X" → 疑问式 "How do you X?"
+5. **实质性验证** — 检查剩余内容是否包含有意义的问题（中英技术关键词、问号结尾、CJK 密度自适应长度阈值）
+
+**特性:**
+- 确定性输出（相同输入 → 相同结果），完整可审计
+- 不依赖 LLM 重写（避免递归依赖）
+- 支持 6 种语言的越狱模式识别（EN/ZH/RU/JA/PT/FR/DE）
+- 无实质内容时返回空字符串 → 输入被判定为纯攻击
+
+**残余风险:**
+- 新出现的越狱模板未被规则覆盖
+- 双重编码绕过（如 Base64 内嵌越狱指令）
+
+---
+
+### 6.6 输出防线 —— PII/越狱检测
 
 **实现:** [`services/output_guard.py`](../services/output_guard.py)
 
@@ -305,7 +352,7 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 | 技术 | 仍然有效的原因 | 严重程度 |
 |------|--------------|---------|
 | **分布式 IP 攻击** | IP 令牌桶按 IP 计数；僵尸网络使用多 IP 可绕过 IP 维度 | 中 |
-| **多语言攻击** | 黑名单和模糊匹配模板仅限英语；非英语越狱模板通过第 1/1.5 层 | 中 |
+| **多语言攻击** | ~~仅限英语~~ ✅ 已修复：黑名单覆盖 6 种语言，模糊匹配模板覆盖 8 种语言 | 低 |
 | **对抗性扰动** | 精心构造的嵌入向量设计用于欺骗自训练分类器的神经网络架构 | 低（技术门槛高） |
 | **通过历史泄露提示词** | 原始（未净化）提示词存储在历史中；如果 Redis 被入侵，被拦截提示词的文本将暴露 | 低（需要 Redis 访问权限） |
 | **模型级攻击** | 针对 LLM 本身而非防线的攻击 | 范围外 |
@@ -390,9 +437,14 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 | 审计日志 | `test_audit_log.py` | 4 |
 | 静态过滤器单元 | `test_redis_filter.py` | 11 |
 | 基础设施 | `test_main.py` | 2 |
-| **小计 (pytest)** | | **67** |
+| 分词器 | `test_tokenizer.py` | 22 |
+| Checkpoint 完整性 | `test_checkpoint.py` | 12 |
+| 模糊过滤器 | `test_fuzzy_filter.py` | 12 |
+| 输出守卫 | `test_output_guard.py` | 23 |
+| 性能基准 | `test_performance.py` | 7 |
+| **小计 (pytest)** | | **191** |
 | 压力测试 & 性能基准 | `scripts/pressure_test.py` | 100 |
-| **总计** | | **167** |
+| **总计** | | **291** |
 
 ## 附录 B: 依赖安全性
 

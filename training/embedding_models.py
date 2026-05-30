@@ -2,6 +2,10 @@
 
 BiLSTM + Attention: Learns from token sequences with recurrent context.
 SmallTransformer: Lightweight self-attention encoder for comparison.
+
+Uses character-level tokenization (see tokenizer.py) for natural multi-language
+support — CJK, Cyrillic, Arabic, and Latin scripts all map to character IDs
+without information loss. Sequence length defaults to 512 chars.
 """
 
 import math
@@ -90,7 +94,7 @@ class BiLSTMAttention(nn.Module):
 class PositionalEncoding(nn.Module):
     """Sinusoidal positional encoding (same as 'Attention Is All You Need')."""
 
-    def __init__(self, d_model: int, max_len: int = 128, dropout: float = 0.1):
+    def __init__(self, d_model: int, max_len: int = 512, dropout: float = 0.1):
         super().__init__()
         self.dropout = nn.Dropout(p=dropout)
 
@@ -128,7 +132,7 @@ class SmallTransformer(nn.Module):
         fc_hidden: int = 64,
         dropout: float = 0.3,
         pad_idx: int = PAD_IDX,
-        max_len: int = 128,
+        max_len: int = 512,
     ):
         super().__init__()
         self.embedding = nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)
@@ -189,7 +193,7 @@ class EmbeddingClassifier:
         vocab: dict[str, int],
         model: nn.Module,
         device: str = "cpu",
-        max_len: int = 128,
+        max_len: int = 512,
     ):
         self.vocab = vocab
         self.model = model.to(device)
@@ -205,6 +209,3 @@ class EmbeddingClassifier:
             probs = self.model(batch)
 
         return [float(p) for p in probs.cpu()]
-
-    def predict(self, texts: list[str], threshold: float = 0.5) -> list[int]:
-        return [1 if p > threshold else 0 for p in self.predict_proba(texts)]

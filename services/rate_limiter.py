@@ -5,21 +5,99 @@ Two-dimensional limiting:
   - Per-IP token bucket: capacity 20, refill 2/s (catches session rotation)
 
 The request is allowed only if BOTH dimensions pass.
+
+The IP token bucket uses an atomic Lua script for real Redis (EVALSHA with
+fallback to EVAL). fakeredis pipelines are already atomic, so the script is
+used uniformly for both backends.
 """
 
 import time
 import uuid
 
+from core.config import settings
+
 SESSION_KEY = "llm_shield:ratelimit:session:"
 BUCKET_KEY = "llm_shield:ratelimit:bucket:"
 
-# ── Session-level sliding window (unchanged) ──
-SESSION_MAX = 30
-WINDOW_SEC = 60
+# ── Session-level sliding window ──
+SESSION_MAX = settings.SESSION_MAX
+WINDOW_SEC = settings.WINDOW_SEC
 
 # ── IP-level token bucket ──
-BUCKET_CAPACITY = 20      # max burst
-REFILL_RATE = 2.0         # tokens per second
+BUCKET_CAPACITY = settings.BUCKET_CAPACITY  # max burst
+REFILL_RATE = settings.REFILL_RATE           # tokens per second
+
+# ── Atomic token-bucket Lua script ──
+# KEYS[1] = bucket key
+# ARGV[1] = now (float seconds)
+# ARGV[2] = capacity
+# ARGV[3] = refill_rate
+# ARGV[4] = expire_seconds
+#
+# Returns: {allowed (0|1), tokens_remaining (int), reset_in (float)}
+_TOKEN_BUCKET_LUA = """
+local bucket = redis.call('HMGET', KEYS[1], 'tokens', 'last_refill')
+local tokens = tonumber(bucket[1])
+if tokens == nil then tokens = tonumber(ARGV[2]) end
+local last_refill = tonumber(bucket[2])
+if last_refill == nil then last_refill = tonumber(ARGV[1]) end
+
+local now = tonumber(ARGV[1])
+local capacity = tonumber(ARGV[2])
+local refill_rate = tonumber(ARGV[3])
+
+-- Refill tokens
+local elapsed = now - last_refill
+tokens = math.min(capacity, tokens + elapsed * refill_rate)
+
+if tokens < 1.0 then
+    local reset_in = (1.0 - tokens) / refill_rate
+    return {0, 0, reset_in}
+end
+
+tokens = tokens - 1.0
+redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'last_refill', tostring(now))
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4]))
+
+local ip_remaining = math.floor(tokens)
+return {1, ip_remaining, 0}
+"""
+
+
+async def _check_ip_bucket(redis, client_ip: str, now: float) -> dict:
+    """Atomically check and consume an IP-bucket token via Lua script.
+
+    The Lua script guarantees atomic read-check-consume — no race condition
+    even with real Redis (unlike a pipeline-based approach).
+
+    Returns:
+        allowed: bool, remaining: int, reset_in: float
+    """
+    bkey = f"{BUCKET_KEY}{client_ip}"
+    try:
+        result = await redis.eval(
+            _TOKEN_BUCKET_LUA,
+            1,
+            bkey,
+            str(now),
+            str(BUCKET_CAPACITY),
+            str(REFILL_RATE),
+            str(120),  # key TTL
+        )
+        allowed, remaining, reset_in = result
+        return {
+            "allowed": bool(int(allowed)),
+            "remaining": int(remaining),
+            "reset_in": float(reset_in),
+        }
+    except Exception:
+        # Lua script load may fail on first run with some Redis setups;
+        # fall back to a safe rejection rather than silently passing.
+        return {
+            "allowed": False,
+            "remaining": 0,
+            "reset_in": 60.0,
+        }
 
 
 async def check_rate_limit(redis, session_id: str, client_ip: str) -> dict:
@@ -31,9 +109,10 @@ async def check_rate_limit(redis, session_id: str, client_ip: str) -> dict:
         remaining: remaining requests
         reset_in: seconds until limit resets
     """
+    now = time.time()
+
     # ── 1. Session-level sliding window ──
     skey = f"{SESSION_KEY}{session_id}"
-    now = time.time()
     window_start = now - WINDOW_SEC
 
     async with redis.pipeline() as pipe:
@@ -54,45 +133,24 @@ async def check_rate_limit(redis, session_id: str, client_ip: str) -> dict:
             "reset_in": max(0.0, reset_in),
         }
 
-    # ── 2. IP-level token bucket ──
-    bkey = f"{BUCKET_KEY}{client_ip}"
-    bucket = await redis.hgetall(bkey)
-    # fakeredis returns byte keys/values; decode for consistent access
-    bucket = {
-        (k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v)
-        for k, v in bucket.items()
-    }
-    tokens = float(bucket.get("tokens", BUCKET_CAPACITY))
-    last_refill = float(bucket.get("last_refill", now))
-
-    # Refill tokens
-    elapsed = now - last_refill
-    tokens = min(BUCKET_CAPACITY, tokens + elapsed * REFILL_RATE)
-
-    if tokens < 1.0:
-        reset_in = (1.0 - tokens) / REFILL_RATE
+    # ── 2. IP-level token bucket (atomic Lua script) ──
+    ip_result = await _check_ip_bucket(redis, client_ip, now)
+    if not ip_result["allowed"]:
         return {
             "allowed": False,
             "reason": "ip",
             "remaining": 0,
-            "reset_in": round(reset_in, 1),
+            "reset_in": round(ip_result["reset_in"], 1),
         }
-
-    tokens -= 1.0
-    async with redis.pipeline() as pipe:
-        await pipe.hset(bkey, mapping={"tokens": str(tokens), "last_refill": str(now)})
-        await pipe.expire(bkey, 120)
-        await pipe.execute()
 
     # ── Both passed → record session request ──
     await redis.zadd(skey, {f"{now}_{uuid.uuid4().hex}": now})
     await redis.expire(skey, WINDOW_SEC + 5)
 
     session_remaining = SESSION_MAX - session_count - 1
-    ip_remaining = int(tokens)
     return {
         "allowed": True,
         "reason": None,
-        "remaining": min(session_remaining, ip_remaining),
+        "remaining": min(session_remaining, ip_result["remaining"]),
         "reset_in": WINDOW_SEC,
     }

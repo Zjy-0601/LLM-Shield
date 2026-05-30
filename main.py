@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from api.routes.chat_router import router as chat_router
 from core.config import settings
 from core.redis_client import get_redis
+from services.dynamic_filter import shutdown_executor
 from services.static_filter import init_blacklist
 
 
@@ -15,11 +16,13 @@ async def lifespan(app: FastAPI):
     redis = await get_redis()
     await init_blacklist(redis)
     yield
+    # Cleanup: shut down the semantic analysis thread pool
+    shutdown_executor()
 
 
 app = FastAPI(
     title="LLM-Shield",
-    description="5-layer defense: rate limiting + static blacklist + fuzzy similarity + semantic ML + output guard",
+    description="5-layer defense: rate limiting + static blacklist + fuzzy similarity + semantic ML + output guard. Also: prompt detoxifier + dynamic attack index.",
     version="0.1.0",
     lifespan=lifespan,
 )

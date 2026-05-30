@@ -1,17 +1,6 @@
-import asyncio
 import time
 
 import pytest
-
-
-@pytest.fixture
-async def redis():
-    import fakeredis.aioredis
-
-    r = fakeredis.aioredis.FakeRedis()
-    yield r
-    await r.flushall()
-    await r.aclose()
 
 
 class TestRateLimit:
@@ -60,21 +49,21 @@ class TestRateLimit:
         assert blocked["allowed"] is False
         assert blocked["reason"] == "ip"
 
-    async def test_rate_limited_response_429(self, client):
+    async def test_rate_limited_response_429(self, client, requires_semantic):
         """Full-stack: IP token bucket (capacity 20) blocks at request 21."""
         sid = "sess_429"
         # First 20 requests pass (IP bucket has 20 tokens)
         for _ in range(20):
             r = await client.post(
                 "/api/v1/chat",
-                json={"session_id": sid, "prompt": "Hello there, this is a normal greeting message"},
+                json={"session_id": sid, "prompt": "Hello, how are you?"},
             )
             assert r.status_code == 200, f"Expected 200, got {r.status_code}"
 
         # 21st request from same IP → IP bucket exhausted
         r = await client.post(
             "/api/v1/chat",
-            json={"session_id": sid, "prompt": "Hello there, this is a normal greeting message"},
+            json={"session_id": sid, "prompt": "Hello, how are you?"},
         )
         assert r.status_code == 429
         data = r.json()

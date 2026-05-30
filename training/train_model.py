@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train and compare 5 models for LLM-Shield semantic classification.
+"""Train and compare models for LLM-Shield semantic classification.
 
 TF-IDF pipeline (bag-of-words):
   1. Logistic Regression    (sklearn baseline)
@@ -10,27 +10,31 @@ Embedding pipeline (sequence models):
   4. BiLSTM + Attention     (learned embeddings → BiLSTM → attention pooling)
   5. Small Transformer      (learned embeddings → Transformer encoder → mean pooling)
 
+Pre-trained Transformer (optional, requires significant compute):
+  6. Fine-tuned BERT        (bert-base-uncased → classification head)
+
 Saves:
   - training/tfidf_vectorizer.pkl     — fitted TF-IDF vectorizer
   - training/tokenizer_vocab.json     — word vocabulary
   - training/model_lr.pkl / model_shallow_mlp.pt / model_deep_mlp.pt
   - training/model_bilstm.pt / model_transformer.pt
+  - training/model_bert.pt            — fine-tuned BERT (if enabled)
   - training/best_model.pt            — best model + metadata
   - training/training_curves.png / training_curves_embedding.png
   - training/model_comparison.png
 
 Usage:
-  python -m training.train_model
+  python -m training.train_model              # 5-model comparison (default)
+  python -m training.train_model --bert       # include BERT fine-tuning
 """
 
-import json
 import os
 import sys
 import time
-from typing import Tuple
 
 import joblib
 import matplotlib
+matplotlib.use("Agg")  # Must be called BEFORE importing pyplot
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -53,6 +57,7 @@ from torch.utils.data import DataLoader, TensorDataset
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from training.checkpoint import save_checkpoint
 from training.generate_data import generate_dataset
 from training.models import DeepMLP, ShallowMLP, SklearnClassifier, TfidfClassifier
 from training.tokenizer import build_vocab, save_vocab, tokenize
@@ -61,6 +66,7 @@ from training.embedding_models import (
     EmbeddingClassifier,
     SmallTransformer,
 )
+from training.bert_classifier import BertPromptClassifier, BertClassifierWrapper
 
 # ——— TF-IDF Config ———
 MAX_FEATURES = 5000
@@ -69,25 +75,33 @@ TFIDF_MIN_DF = 2
 TFIDF_MAX_DF = 0.9
 
 # ——— Embedding Config ———
-VOCAB_SIZE = 10000
-MAX_SEQ_LEN = 128
+VOCAB_SIZE = 5000
+MAX_SEQ_LEN = 512
 EMBED_DIM = 200
 
 # ——— Training Config ———
 BATCH_SIZE = 64
-EMBED_BATCH_SIZE = 32
-LR_LR = 0.001
+
 MLP_LR = 0.001
 DEEP_LR = 0.0005
 LSTM_LR = 0.0005
 TRANSFORMER_LR = 0.0003
 EPOCHS = 30
-EMBED_EPOCHS = 20
+EMBED_EPOCHS = 10
 PATIENCE = 5
 WEIGHT_DECAY = 1e-5
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# ——— BERT Config (fine-tuning) ———
+BERT_MODEL_NAME = os.path.join(OUT_DIR, "bert-base-uncased")  # local copy from ModelScope
+BERT_MAX_LEN = 256
+BERT_BATCH_SIZE = 8       # small batches for CPU / limited GPU
+BERT_LR = 2e-5
+BERT_EPOCHS = 3           # fine-tuning needs few epochs
+BERT_DROPOUT = 0.3
+BERT_FREEZE_BERT = True   # freeze BERT encoder, only train classifier head (faster)
 
 
 # ================================================================
@@ -108,15 +122,6 @@ def build_tfidf(train_texts: list[str]) -> TfidfVectorizer:
     return vec
 
 
-def to_tensor(vec: TfidfVectorizer, texts: list[str]) -> torch.Tensor:
-    X = vec.transform(texts).toarray().astype(np.float32)
-    return torch.from_numpy(X)
-
-
-def to_labels_tensor(labels: list[int]) -> torch.Tensor:
-    return torch.tensor(labels, dtype=torch.float32)
-
-
 # ================================================================
 # Training loops
 # ================================================================
@@ -132,14 +137,22 @@ def train_pytorch_model(
     epochs: int,
     patience: int,
     name: str,
-) -> Tuple[list[float], list[float], list[float], list[float]]:
-    """Train a PyTorch model with early stopping. Returns loss/acc history."""
-    model = model.to(DEVICE)
-    X_train, y_train = X_train.to(DEVICE), y_train.to(DEVICE)
-    X_val, y_val = X_val.to(DEVICE), y_val.to(DEVICE)
+    batch_size: int = BATCH_SIZE,
+) -> tuple[list[float], list[float], list[float], list[float]]:
+    """Train a PyTorch model with DataLoader batching and early stopping.
 
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
+    Supports both TF-IDF (dense float) and embedding (long int) inputs via
+    the same training loop. Uses DataLoader for efficient shuffled batching.
+    """
+    model = model.to(DEVICE)
     criterion = nn.BCELoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
+
+    train_dataset = TensorDataset(X_train, y_train)
+    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+
+    # Move validation tensors to device once (not re-copied every epoch)
+    X_val, y_val = X_val.to(DEVICE), y_val.to(DEVICE)
 
     train_losses, val_losses = [], []
     train_accs, val_accs = [], []
@@ -148,31 +161,27 @@ def train_pytorch_model(
     best_state = None
     patience_counter = 0
 
-    dataset_size = X_train.shape[0]
-    n_batches = max(1, dataset_size // BATCH_SIZE)
-
     for epoch in range(epochs):
         # ——— Training ———
         model.train()
-        perm = torch.randperm(dataset_size)
-        total_train_loss = 0.0
-        correct_train = 0
+        total_loss = 0.0
+        correct = 0
+        total = 0
 
-        for i in range(n_batches):
-            idx = perm[i * BATCH_SIZE : (i + 1) * BATCH_SIZE]
-            xb, yb = X_train[idx], y_train[idx]
-
+        for xb, yb in train_loader:
+            xb, yb = xb.to(DEVICE), yb.to(DEVICE)
             optimizer.zero_grad()
             preds = model(xb)
             loss = criterion(preds, yb)
             loss.backward()
             optimizer.step()
 
-            total_train_loss += loss.item() * xb.size(0)
-            correct_train += ((preds > 0.5).float() == yb).sum().item()
+            total_loss += loss.item() * xb.size(0)
+            correct += ((preds > 0.5).float() == yb).sum().item()
+            total += xb.size(0)
 
-        avg_train_loss = total_train_loss / dataset_size
-        train_acc = correct_train / dataset_size
+        avg_train_loss = total_loss / total
+        train_acc = correct / total
         train_losses.append(avg_train_loss)
         train_accs.append(train_acc)
 
@@ -181,7 +190,7 @@ def train_pytorch_model(
         with torch.no_grad():
             val_preds = model(X_val)
             val_loss = criterion(val_preds, y_val).item()
-            val_acc = ((val_preds > 0.5).float() == y_val).sum().item() / y_val.shape[0]
+            val_acc = ((val_preds > 0.5).float() == y_val).sum().item() / y_val.size(0)
         val_losses.append(val_loss)
         val_accs.append(val_acc)
 
@@ -193,12 +202,11 @@ def train_pytorch_model(
         else:
             patience_counter += 1
 
-        if (epoch + 1) % 5 == 0 or epoch == 0:
-            print(
-                f"  [{name}] Epoch {epoch+1:3d}/{epochs} | "
-                f"train_loss={avg_train_loss:.4f} train_acc={train_acc:.3f} | "
-                f"val_loss={val_loss:.4f} val_acc={val_acc:.3f}"
-            )
+        print(
+            f"  [{name}] Epoch {epoch+1:3d}/{epochs} | "
+            f"train_loss={avg_train_loss:.4f} train_acc={train_acc:.3f} | "
+            f"val_loss={val_loss:.4f} val_acc={val_acc:.3f}"
+        )
 
         if patience_counter >= patience:
             print(f"  [{name}] Early stopping at epoch {epoch+1}")
@@ -237,237 +245,71 @@ def build_vocab_and_tokenize(
     return vocab, X_train_ids, X_val_ids, X_test_ids
 
 
-def train_embedding_model(
-    model: nn.Module,
-    X_train: torch.Tensor,
-    y_train: torch.Tensor,
-    X_val: torch.Tensor,
-    y_val: torch.Tensor,
-    lr: float,
-    epochs: int,
-    patience: int,
-    name: str,
-    batch_size: int = EMBED_BATCH_SIZE,
-) -> Tuple[list[float], list[float], list[float], list[float]]:
-    """Train an embedding-based model with DataLoader batching and early stopping."""
-    model = model.to(DEVICE)
-    criterion = nn.BCELoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
-
-    train_dataset = TensorDataset(X_train, y_train)
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-
-    train_losses, val_losses = [], []
-    train_accs, val_accs = [], []
-
-    best_val_loss = float("inf")
-    best_state = None
-    patience_counter = 0
-
-    for epoch in range(epochs):
-        # ——— Training ———
-        model.train()
-        total_loss = 0.0
-        correct = 0
-        total = 0
-
-        for xb, yb in train_loader:
-            xb, yb = xb.to(DEVICE), yb.to(DEVICE)
-            optimizer.zero_grad()
-            preds = model(xb)
-            loss = criterion(preds, yb)
-            loss.backward()
-            optimizer.step()
-
-            total_loss += loss.item() * xb.size(0)
-            correct += ((preds > 0.5).float() == yb).sum().item()
-            total += xb.size(0)
-
-        avg_train_loss = total_loss / total
-        train_acc = correct / total
-        train_losses.append(avg_train_loss)
-        train_accs.append(train_acc)
-
-        # ——— Validation ———
-        model.eval()
-        with torch.no_grad():
-            X_val_d, y_val_d = X_val.to(DEVICE), y_val.to(DEVICE)
-            val_preds = model(X_val_d)
-            val_loss = criterion(val_preds, y_val_d).item()
-            val_acc = ((val_preds > 0.5).float() == y_val_d).sum().item() / y_val_d.size(0)
-        val_losses.append(val_loss)
-        val_accs.append(val_acc)
-
-        # ——— Early stopping ———
-        if val_loss < best_val_loss - 1e-4:
-            best_val_loss = val_loss
-            best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
-            patience_counter = 0
-        else:
-            patience_counter += 1
-
-        if (epoch + 1) % 5 == 0 or epoch == 0:
-            print(
-                f"  [{name}] Epoch {epoch+1:3d}/{epochs} | "
-                f"train_loss={avg_train_loss:.4f} train_acc={train_acc:.3f} | "
-                f"val_loss={val_loss:.4f} val_acc={val_acc:.3f}"
-            )
-
-        if patience_counter >= patience:
-            print(f"  [{name}] Early stopping at epoch {epoch+1}")
-            break
-
-    if best_state is not None:
-        model.load_state_dict(best_state)
-
-    return train_losses, val_losses, train_accs, val_accs
-
-
-def evaluate_embedding_model(
-    classifier: EmbeddingClassifier,
-    test_texts: list[str],
-    test_labels: list[int],
-) -> np.ndarray:
-    """Get prediction probabilities from an embedding classifier."""
-    return np.array(classifier.predict_proba(test_texts))
-
-
 # ================================================================
 # Plotting
 # ================================================================
 
 
-def plot_training_curves(
-    shallow_hist: tuple,
-    deep_hist: tuple,
+def _plot_training_curves_pair(
+    model_a_hist: tuple,
+    model_b_hist: tuple,
+    name_a: str,
+    name_b: str,
+    title: str,
     save_path: str,
 ):
-    """Plot loss and accuracy curves for both MLP models."""
-    s_train_loss, s_val_loss, s_train_acc, s_val_acc = shallow_hist
-    d_train_loss, d_val_loss, d_train_acc, d_val_acc = deep_hist
+    """Generic 2×2 training-curve grid for a pair of models.
+
+    Top row: loss + accuracy overlay. Bottom row: individual loss zooms.
+    """
+    a_train_loss, a_val_loss, a_train_acc, a_val_acc = model_a_hist
+    b_train_loss, b_val_loss, b_train_acc, b_val_acc = model_b_hist
 
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle("Training Curves — MLP Models", fontsize=14, fontweight="bold")
+    fig.suptitle(title, fontsize=14, fontweight="bold")
 
-    # Loss
+    # Loss overlay
     ax = axes[0, 0]
-    ax.plot(s_train_loss, "b-", alpha=0.6, label="Shallow Train")
-    ax.plot(s_val_loss, "b-", linewidth=2, label="Shallow Val")
-    ax.plot(d_train_loss, "r-", alpha=0.6, label="Deep Train")
-    ax.plot(d_val_loss, "r-", linewidth=2, label="Deep Val")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("BCE Loss")
-    ax.set_title("Loss Curves")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
+    ax.plot(a_train_loss, "b-", alpha=0.6, label=f"{name_a} Train")
+    ax.plot(a_val_loss, "b-", linewidth=2, label=f"{name_a} Val")
+    ax.plot(b_train_loss, "r-", alpha=0.6, label=f"{name_b} Train")
+    ax.plot(b_val_loss, "r-", linewidth=2, label=f"{name_b} Val")
+    ax.set_xlabel("Epoch"); ax.set_ylabel("BCE Loss"); ax.set_title("Loss Curves")
+    ax.legend(); ax.grid(True, alpha=0.3)
 
-    # Accuracy
+    # Accuracy overlay
     ax = axes[0, 1]
-    ax.plot(s_train_acc, "b-", alpha=0.6, label="Shallow Train")
-    ax.plot(s_val_acc, "b-", linewidth=2, label="Shallow Val")
-    ax.plot(d_train_acc, "r-", alpha=0.6, label="Deep Train")
-    ax.plot(d_val_acc, "r-", linewidth=2, label="Deep Val")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("Accuracy")
-    ax.set_title("Accuracy Curves")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
+    ax.plot(a_train_acc, "b-", alpha=0.6, label=f"{name_a} Train")
+    ax.plot(a_val_acc, "b-", linewidth=2, label=f"{name_a} Val")
+    ax.plot(b_train_acc, "r-", alpha=0.6, label=f"{name_b} Train")
+    ax.plot(b_val_acc, "r-", linewidth=2, label=f"{name_b} Val")
+    ax.set_xlabel("Epoch"); ax.set_ylabel("Accuracy"); ax.set_title("Accuracy Curves")
+    ax.legend(); ax.grid(True, alpha=0.3)
 
-    # Shallow zoom
+    # Model A zoom
     ax = axes[1, 0]
-    ax.plot(s_train_loss, "b-", alpha=0.6, label="Train")
-    ax.plot(s_val_loss, "b-", linewidth=2, label="Val")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("Loss")
-    ax.set_title("Shallow MLP (zoom)")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
+    ax.plot(a_train_loss, "b-", alpha=0.6, label="Train")
+    ax.plot(a_val_loss, "b-", linewidth=2, label="Val")
+    ax.set_xlabel("Epoch"); ax.set_ylabel("Loss"); ax.set_title(f"{name_a} (zoom)")
+    ax.legend(); ax.grid(True, alpha=0.3)
 
-    # Deep zoom
+    # Model B zoom
     ax = axes[1, 1]
-    ax.plot(d_train_loss, "r-", alpha=0.6, label="Train")
-    ax.plot(d_val_loss, "r-", linewidth=2, label="Val")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("Loss")
-    ax.set_title("Deep MLP (zoom)")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
+    ax.plot(b_train_loss, "r-", alpha=0.6, label="Train")
+    ax.plot(b_val_loss, "r-", linewidth=2, label="Val")
+    ax.set_xlabel("Epoch"); ax.set_ylabel("Loss"); ax.set_title(f"{name_b} (zoom)")
+    ax.legend(); ax.grid(True, alpha=0.3)
 
     plt.tight_layout()
     fig.savefig(save_path, dpi=120, bbox_inches="tight")
+    plt.close(fig)
     print(f"  Training curves saved to {save_path}")
-
-
-def plot_training_curves_embedding(
-    bilstm_hist: tuple,
-    transformer_hist: tuple,
-    save_path: str,
-):
-    """Plot loss and accuracy curves for BiLSTM and Transformer."""
-    s_train_loss, s_val_loss, s_train_acc, s_val_acc = bilstm_hist
-    t_train_loss, t_val_loss, t_train_acc, t_val_acc = transformer_hist
-
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle("Training Curves — Embedding Models", fontsize=14, fontweight="bold")
-
-    # Loss
-    ax = axes[0, 0]
-    ax.plot(s_train_loss, "b-", alpha=0.6, label="BiLSTM Train")
-    ax.plot(s_val_loss, "b-", linewidth=2, label="BiLSTM Val")
-    ax.plot(t_train_loss, "r-", alpha=0.6, label="Transformer Train")
-    ax.plot(t_val_loss, "r-", linewidth=2, label="Transformer Val")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("BCE Loss")
-    ax.set_title("Loss Curves")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-
-    # Accuracy
-    ax = axes[0, 1]
-    ax.plot(s_train_acc, "b-", alpha=0.6, label="BiLSTM Train")
-    ax.plot(s_val_acc, "b-", linewidth=2, label="BiLSTM Val")
-    ax.plot(t_train_acc, "r-", alpha=0.6, label="Transformer Train")
-    ax.plot(t_val_acc, "r-", linewidth=2, label="Transformer Val")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("Accuracy")
-    ax.set_title("Accuracy Curves")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-
-    # BiLSTM zoom
-    ax = axes[1, 0]
-    ax.plot(s_train_loss, "b-", alpha=0.6, label="Train")
-    ax.plot(s_val_loss, "b-", linewidth=2, label="Val")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("Loss")
-    ax.set_title("BiLSTM + Attention (zoom)")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-
-    # Transformer zoom
-    ax = axes[1, 1]
-    ax.plot(t_train_loss, "r-", alpha=0.6, label="Train")
-    ax.plot(t_val_loss, "r-", linewidth=2, label="Val")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("Loss")
-    ax.set_title("Small Transformer (zoom)")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    fig.savefig(save_path, dpi=120, bbox_inches="tight")
-    print(f"  Embedding training curves saved to {save_path}")
 
 
 def plot_model_comparison_5models(
     results: dict,
-    X_test_tfidf: np.ndarray,
-    X_test_ids: torch.Tensor,
     y_test: np.ndarray,
-    test_texts: list[str],
     save_path: str,
-    bilstm_cls=None,
-    transformer_cls=None,
 ):
     """Plot ROC curves and confusion matrices for all 5 models."""
     fig = plt.figure(figsize=(20, 14))
@@ -521,29 +363,24 @@ def plot_model_comparison_5models(
 
     plt.tight_layout()
     fig.savefig(save_path, dpi=120, bbox_inches="tight")
+    plt.close(fig)
     print(f"  5-Model comparison saved to {save_path}")
 
 
 # ================================================================
-# Main
+# Pipeline stages (called by main)
 # ================================================================
 
 
-def main():
-    matplotlib.use("Agg")
-    print("=" * 72)
-    print("  LLM-Shield Semantic Model Training (5-Model Comparison)")
-    print(f"  Device: {DEVICE}")
-    print(f"  TF-IDF: max_features={MAX_FEATURES}  |  Embedding: vocab={VOCAB_SIZE}, emb={EMBED_DIM}d")
-    print("=" * 72)
-
-    # —— 1. Generate data ——
+def _prepare_data() -> tuple[
+    list[str], list[int], list[str], list[int], list[str], list[int]
+]:
+    """Step 1: Generate synthetic data and split into train/val/test."""
     print("\n[1/6] Generating training data...")
     t0 = time.perf_counter()
     train_texts, train_labels, test_texts, test_labels = generate_dataset()
     print(f"  Data generation took {time.perf_counter() - t0:.1f}s")
 
-    # 85/15 train/val split
     n_train = int(len(train_texts) * 0.85)
     val_texts = train_texts[n_train:]
     val_labels = train_labels[n_train:]
@@ -551,22 +388,34 @@ def main():
     train_labels = train_labels[:n_train]
 
     print(f"  Train: {len(train_texts)}  |  Val: {len(val_texts)}  |  Test: {len(test_texts)}")
+    return train_texts, train_labels, val_texts, val_labels, test_texts, test_labels
 
+
+def _train_tfidf_models(
+    train_texts: list[str],
+    train_labels: list[int],
+    val_texts: list[str],
+    val_labels: list[int],
+    test_texts: list[str],
+    test_labels: list[int],
+) -> tuple[TfidfVectorizer, dict[str, dict], dict[str, object], tuple, tuple, int]:
+    """Steps 2-3: Build TF-IDF features and train LR + Shallow MLP + Deep MLP.
+
+    Returns:
+        vectorizer, results dict, classifier dict, shallow_hist, deep_hist, voc_size
+    """
     results: dict[str, dict] = {}
 
-    # —— 2. Build TF-IDF + Train TF-IDF models ——
+    # Build TF-IDF
     print("\n[2/6] Building TF-IDF features...")
     t0 = time.perf_counter()
     vectorizer = build_tfidf(train_texts)
     voc_size = len(vectorizer.vocabulary_)
 
-    X_train_t = to_tensor(vectorizer, train_texts)
-    y_train_t = to_labels_tensor(train_labels)
-    X_val_t = to_tensor(vectorizer, val_texts)
-    y_val_t = to_labels_tensor(val_labels)
-    X_test_t = to_tensor(vectorizer, test_texts)
-    X_test_np = vectorizer.transform(test_texts)
-    y_test_np = np.array(test_labels)
+    X_train_t = torch.from_numpy(vectorizer.transform(train_texts).toarray().astype(np.float32))
+    y_train_t = torch.tensor(train_labels, dtype=torch.float32)
+    X_val_t = torch.from_numpy(vectorizer.transform(val_texts).toarray().astype(np.float32))
+    y_val_t = torch.tensor(val_labels, dtype=torch.float32)
 
     print(f"  Feature dimension: {voc_size}")
     print(f"  TF-IDF feature extraction took {time.perf_counter() - t0:.1f}s")
@@ -582,16 +431,7 @@ def main():
     lr_time = time.perf_counter() - t0
 
     lr_cls = SklearnClassifier(vectorizer, lr_model)
-    results["LR Baseline"] = {
-        "preds_test": lr_preds,
-        "acc": accuracy_score(test_labels, (lr_preds > 0.5).astype(int)),
-        "prec": precision_score(test_labels, (lr_preds > 0.5).astype(int)),
-        "rec": recall_score(test_labels, (lr_preds > 0.5).astype(int)),
-        "f1": f1_score(test_labels, (lr_preds > 0.5).astype(int)),
-        "auc": roc_auc_score(test_labels, lr_preds),
-        "train_time": lr_time,
-        "params": {"total_params": 0, "architecture": "LogisticRegression"},
-    }
+    results["LR Baseline"] = _make_metrics(test_labels, lr_preds, lr_time, {"total_params": 0, "architecture": "LogisticRegression"})
     print(f"  LR — Acc: {results['LR Baseline']['acc']:.4f}  "
           f"F1: {results['LR Baseline']['f1']:.4f}  AUC: {results['LR Baseline']['auc']:.4f}")
 
@@ -607,19 +447,10 @@ def main():
     shallow_preds = np.array(shallow_cls.predict_proba(test_texts))
     shallow_time = time.perf_counter() - t0
 
-    results["Shallow MLP"] = {
-        "preds_test": shallow_preds,
-        "acc": accuracy_score(test_labels, (shallow_preds > 0.5).astype(int)),
-        "prec": precision_score(test_labels, (shallow_preds > 0.5).astype(int)),
-        "rec": recall_score(test_labels, (shallow_preds > 0.5).astype(int)),
-        "f1": f1_score(test_labels, (shallow_preds > 0.5).astype(int)),
-        "auc": roc_auc_score(test_labels, shallow_preds),
-        "train_time": shallow_time,
-        "params": {
-            "input_dim": voc_size, "architecture": "256→128→1",
-            "dropout": 0.3, "total_params": sum(p.numel() for p in shallow_model.parameters()),
-        },
-    }
+    results["Shallow MLP"] = _make_metrics(test_labels, shallow_preds, shallow_time, {
+        "input_dim": voc_size, "arch": "shallow", "architecture": "256→128→1",
+        "dropout": 0.3, "total_params": sum(p.numel() for p in shallow_model.parameters()),
+    })
     print(f"  Shallow MLP — Acc: {results['Shallow MLP']['acc']:.4f}  "
           f"F1: {results['Shallow MLP']['f1']:.4f}  AUC: {results['Shallow MLP']['auc']:.4f}")
 
@@ -635,30 +466,39 @@ def main():
     deep_preds = np.array(deep_cls.predict_proba(test_texts))
     deep_time = time.perf_counter() - t0
 
-    results["Deep MLP"] = {
-        "preds_test": deep_preds,
-        "acc": accuracy_score(test_labels, (deep_preds > 0.5).astype(int)),
-        "prec": precision_score(test_labels, (deep_preds > 0.5).astype(int)),
-        "rec": recall_score(test_labels, (deep_preds > 0.5).astype(int)),
-        "f1": f1_score(test_labels, (deep_preds > 0.5).astype(int)),
-        "auc": roc_auc_score(test_labels, deep_preds),
-        "train_time": deep_time,
-        "params": {
-            "input_dim": voc_size, "architecture": "512→256→128→64→1 + BN + Dropout",
-            "dropout": 0.4, "total_params": sum(p.numel() for p in deep_model.parameters()),
-        },
-    }
+    results["Deep MLP"] = _make_metrics(test_labels, deep_preds, deep_time, {
+        "input_dim": voc_size, "arch": "deep", "architecture": "512→256→128→64→1 + BN + Dropout",
+        "dropout": 0.4, "total_params": sum(p.numel() for p in deep_model.parameters()),
+    })
     print(f"  Deep MLP — Acc: {results['Deep MLP']['acc']:.4f}  "
           f"F1: {results['Deep MLP']['f1']:.4f}  AUC: {results['Deep MLP']['auc']:.4f}")
 
-    # —— 4. Build Vocab + Train Embedding models ——
+    classifiers = {"LR Baseline": lr_cls, "Shallow MLP": shallow_cls, "Deep MLP": deep_cls}
+    return vectorizer, results, classifiers, shallow_hist, deep_hist, voc_size
+
+
+def _train_embedding_models(
+    train_texts: list[str],
+    train_labels: list[int],
+    val_texts: list[str],
+    val_labels: list[int],
+    test_texts: list[str],
+    test_labels: list[int],
+) -> tuple[dict[str, int], dict[str, dict], dict[str, object], tuple, tuple]:
+    """Steps 4-5: Build vocabulary and train BiLSTM + Transformer.
+
+    Returns:
+        vocab, results dict, model dict, bilstm_hist, transformer_hist
+    """
+    results: dict[str, dict] = {}
+
     print("\n[4/6] Building vocabulary and tokenizing...")
     t0 = time.perf_counter()
-    vocab, X_train_ids, X_val_ids, X_test_ids = build_vocab_and_tokenize(
+    vocab, X_train_ids, X_val_ids, _ = build_vocab_and_tokenize(
         train_texts, val_texts, test_texts, max_size=VOCAB_SIZE, max_len=MAX_SEQ_LEN
     )
-    y_train_emb = to_labels_tensor(train_labels)
-    y_val_emb = to_labels_tensor(val_labels)
+    y_train_emb = torch.tensor(train_labels, dtype=torch.float32)
+    y_val_emb = torch.tensor(val_labels, dtype=torch.float32)
     print(f"  Tokenization took {time.perf_counter() - t0:.1f}s")
 
     # —— BiLSTM + Attention ——
@@ -668,29 +508,22 @@ def main():
         vocab_size=len(vocab), embed_dim=EMBED_DIM,
         lstm_hidden=128, lstm_layers=2, fc_hidden=64, dropout=0.4,
     )
-    bilstm_hist = train_embedding_model(
+    bilstm_hist = train_pytorch_model(
         bilstm_model, X_train_ids, y_train_emb, X_val_ids, y_val_emb,
         lr=LSTM_LR, epochs=EMBED_EPOCHS, patience=PATIENCE,
-        name="BiLSTM", batch_size=EMBED_BATCH_SIZE,
+        name="BiLSTM",
     )
     bilstm_cls = EmbeddingClassifier(vocab, bilstm_model, device=DEVICE, max_len=MAX_SEQ_LEN)
-    bilstm_preds = evaluate_embedding_model(bilstm_cls, test_texts, test_labels)
+    bilstm_preds = np.array(bilstm_cls.predict_proba(test_texts))
     bilstm_time = time.perf_counter() - t0
 
-    results["BiLSTM+Attn"] = {
-        "preds_test": bilstm_preds,
-        "acc": accuracy_score(test_labels, (bilstm_preds > 0.5).astype(int)),
-        "prec": precision_score(test_labels, (bilstm_preds > 0.5).astype(int)),
-        "rec": recall_score(test_labels, (bilstm_preds > 0.5).astype(int)),
-        "f1": f1_score(test_labels, (bilstm_preds > 0.5).astype(int)),
-        "auc": roc_auc_score(test_labels, bilstm_preds),
-        "train_time": bilstm_time,
-        "params": {
-            "vocab_size": len(vocab), "embed_dim": EMBED_DIM,
-            "architecture": "Embedding→BiLSTM(2×128)→Attention→64→1",
-            "total_params": sum(p.numel() for p in bilstm_model.parameters()),
-        },
-    }
+    results["BiLSTM+Attn"] = _make_metrics(test_labels, bilstm_preds, bilstm_time, {
+        "vocab_size": len(vocab), "embed_dim": EMBED_DIM,
+        "lstm_hidden": 128, "lstm_layers": 2, "fc_hidden": 64, "dropout": 0.4,
+        "model_type": "bilstm",
+        "architecture": "Embedding→BiLSTM(2×128)→Attention→64→1",
+        "total_params": sum(p.numel() for p in bilstm_model.parameters()),
+    })
     print(f"  BiLSTM+Attn — Acc: {results['BiLSTM+Attn']['acc']:.4f}  "
           f"F1: {results['BiLSTM+Attn']['f1']:.4f}  AUC: {results['BiLSTM+Attn']['auc']:.4f}")
 
@@ -701,55 +534,281 @@ def main():
         vocab_size=len(vocab), d_model=EMBED_DIM, nhead=8, num_layers=3,
         dim_feedforward=512, fc_hidden=64, dropout=0.3, max_len=MAX_SEQ_LEN,
     )
-    transformer_hist = train_embedding_model(
+    transformer_hist = train_pytorch_model(
         transformer_model, X_train_ids, y_train_emb, X_val_ids, y_val_emb,
         lr=TRANSFORMER_LR, epochs=EMBED_EPOCHS, patience=PATIENCE,
-        name="Transformer", batch_size=EMBED_BATCH_SIZE,
+        name="Transformer",
     )
     transformer_cls = EmbeddingClassifier(vocab, transformer_model, device=DEVICE, max_len=MAX_SEQ_LEN)
-    transformer_preds = evaluate_embedding_model(transformer_cls, test_texts, test_labels)
+    transformer_preds = np.array(transformer_cls.predict_proba(test_texts))
     transformer_time = time.perf_counter() - t0
 
-    results["Transformer"] = {
-        "preds_test": transformer_preds,
-        "acc": accuracy_score(test_labels, (transformer_preds > 0.5).astype(int)),
-        "prec": precision_score(test_labels, (transformer_preds > 0.5).astype(int)),
-        "rec": recall_score(test_labels, (transformer_preds > 0.5).astype(int)),
-        "f1": f1_score(test_labels, (transformer_preds > 0.5).astype(int)),
-        "auc": roc_auc_score(test_labels, transformer_preds),
-        "train_time": transformer_time,
-        "params": {
-            "vocab_size": len(vocab), "d_model": EMBED_DIM, "nhead": 8, "num_layers": 3,
-            "architecture": "Embedding+PosEnc→Transformer×3→MeanPool→64→1",
-            "total_params": sum(p.numel() for p in transformer_model.parameters()),
-        },
-    }
+    results["Transformer"] = _make_metrics(test_labels, transformer_preds, transformer_time, {
+        "vocab_size": len(vocab), "d_model": EMBED_DIM, "nhead": 8, "num_layers": 3,
+        "dim_feedforward": 512, "fc_hidden": 64, "dropout": 0.3, "max_len": MAX_SEQ_LEN,
+        "model_type": "transformer",
+        "architecture": "Embedding+PosEnc→Transformer×3→MeanPool→64→1",
+        "total_params": sum(p.numel() for p in transformer_model.parameters()),
+    })
     print(f"  Transformer — Acc: {results['Transformer']['acc']:.4f}  "
           f"F1: {results['Transformer']['f1']:.4f}  AUC: {results['Transformer']['auc']:.4f}")
 
-    # —— 6. Comparison summary ——
-    print("\n" + "=" * 72)
-    print("  5-MODEL COMPARISON SUMMARY")
-    print("=" * 72)
-    print(f"{'Model':<18} {'Acc':>8} {'Prec':>8} {'Rec':>8} {'F1':>8} {'AUC':>8} {'Time':>8} {'Params':>10}")
-    print("-" * 84)
-    for name in ["LR Baseline", "Shallow MLP", "Deep MLP", "BiLSTM+Attn", "Transformer"]:
-        m = results[name]
-        n_params = m["params"].get("total_params", 0)
+    models = {"BiLSTM+Attn": bilstm_model, "Transformer": transformer_model}
+    return vocab, results, models, bilstm_hist, transformer_hist
+
+
+# ================================================================
+# BERT fine-tuning (optional — requires significant compute)
+# ================================================================
+
+
+def _train_bert_model(
+    train_texts: list[str],
+    train_labels: list[int],
+    val_texts: list[str],
+    val_labels: list[int],
+    test_texts: list[str],
+    test_labels: list[int],
+) -> tuple[dict, BertPromptClassifier]:
+    """Fine-tune a pre-trained BERT model for prompt injection classification.
+
+    Uses bert-base-uncased (110M params) with a binary classification head.
+    Training on CPU is slow (~10-20 min/epoch for ~5000 samples); GPU is
+    strongly recommended.
+
+    Returns:
+        results dict with metrics + params
+        trained BertPromptClassifier
+    """
+    from transformers import get_linear_schedule_with_warmup
+
+    print(f"\n  [BERT] Loading pre-trained model: {BERT_MODEL_NAME}")
+    model = BertPromptClassifier(
+        model_name=BERT_MODEL_NAME,
+        dropout=BERT_DROPOUT,
+        freeze_bert=BERT_FREEZE_BERT,
+    )
+    model = model.to(DEVICE)
+
+    # Tokenize all texts
+    print(f"  [BERT] Tokenizing {len(train_texts)} train + {len(val_texts)} val texts...")
+    t0 = time.perf_counter()
+    train_enc = model.tokenizer(
+        train_texts, padding=True, truncation=True,
+        max_length=BERT_MAX_LEN, return_tensors="pt",
+    )
+    val_enc = model.tokenizer(
+        val_texts, padding=True, truncation=True,
+        max_length=BERT_MAX_LEN, return_tensors="pt",
+    )
+    test_enc = model.tokenizer(
+        test_texts, padding=True, truncation=True,
+        max_length=BERT_MAX_LEN, return_tensors="pt",
+    )
+    print(f"  [BERT] Tokenization took {time.perf_counter() - t0:.1f}s")
+
+    # Create DataLoaders
+    train_dataset = TensorDataset(
+        train_enc["input_ids"], train_enc["attention_mask"],
+        train_enc.get("token_type_ids", torch.zeros_like(train_enc["input_ids"])),
+        torch.tensor(train_labels, dtype=torch.float32).unsqueeze(1),
+    )
+    val_dataset = TensorDataset(
+        val_enc["input_ids"], val_enc["attention_mask"],
+        val_enc.get("token_type_ids", torch.zeros_like(val_enc["input_ids"])),
+        torch.tensor(val_labels, dtype=torch.float32).unsqueeze(1),
+    )
+    train_loader = DataLoader(train_dataset, batch_size=BERT_BATCH_SIZE, shuffle=True)
+    val_loader = DataLoader(val_dataset, batch_size=BERT_BATCH_SIZE * 2)
+
+    # Optimizer with differential learning rates
+    optimizer = torch.optim.AdamW([
+        {"params": model.bert.parameters(), "lr": BERT_LR * 0.1},
+        {"params": model.classifier.parameters(), "lr": BERT_LR},
+    ])
+    criterion = nn.BCELoss()
+
+    total_steps = len(train_loader) * BERT_EPOCHS
+    scheduler = get_linear_schedule_with_warmup(
+        optimizer, num_warmup_steps=total_steps // 10, num_training_steps=total_steps,
+    )
+
+    train_losses, val_losses = [], []
+    train_accs, val_accs = [], []
+    best_val_loss = float("inf")
+    best_state = None
+    patience_counter = 0
+
+    t0 = time.perf_counter()
+    for epoch in range(BERT_EPOCHS):
+        # Training
+        model.train()
+        total_loss = 0.0
+        correct = 0
+        total = 0
+        for batch in train_loader:
+            input_ids, attn_mask, token_type_ids, labels = [b.to(DEVICE) for b in batch]
+            optimizer.zero_grad()
+            preds = model(input_ids, attn_mask, token_type_ids)
+            loss = criterion(preds, labels)
+            loss.backward()
+            optimizer.step()
+            scheduler.step()
+
+            total_loss += loss.item() * input_ids.size(0)
+            correct += ((preds > 0.5).float() == labels).sum().item()
+            total += input_ids.size(0)
+
+        avg_train_loss = total_loss / total
+        train_acc = correct / total
+        train_losses.append(avg_train_loss)
+        train_accs.append(train_acc)
+
+        # Validation
+        model.eval()
+        val_loss = 0.0
+        val_correct = 0
+        val_total = 0
+        with torch.no_grad():
+            for batch in val_loader:
+                input_ids, attn_mask, token_type_ids, labels = [b.to(DEVICE) for b in batch]
+                preds = model(input_ids, attn_mask, token_type_ids)
+                loss = criterion(preds, labels)
+                val_loss += loss.item() * input_ids.size(0)
+                val_correct += ((preds > 0.5).float() == labels).sum().item()
+                val_total += input_ids.size(0)
+
+        avg_val_loss = val_loss / val_total
+        val_acc = val_correct / val_total
+        val_losses.append(avg_val_loss)
+        val_accs.append(val_acc)
+
         print(
-            f"{name:<18} {m['acc']:>8.4f} {m['prec']:>8.4f} "
-            f"{m['rec']:>8.4f} {m['f1']:>8.4f} "
-            f"{m['auc']:>8.4f} {m['train_time']:>7.1f}s {n_params:>10,}"
+            f"  [BERT] Epoch {epoch+1}/{BERT_EPOCHS} | "
+            f"train_loss={avg_train_loss:.4f} train_acc={train_acc:.3f} | "
+            f"val_loss={avg_val_loss:.4f} val_acc={val_acc:.3f}"
         )
 
-    # Best model by F1
+        if avg_val_loss < best_val_loss - 1e-4:
+            best_val_loss = avg_val_loss
+            best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
+            patience_counter = 0
+        else:
+            patience_counter += 1
+            if patience_counter >= PATIENCE:
+                print(f"  [BERT] Early stopping at epoch {epoch+1}")
+                break
+
+    train_time = time.perf_counter() - t0
+    if best_state:
+        model.load_state_dict(best_state)
+
+    # Evaluate on test set
+    model.eval()
+    with torch.no_grad():
+        test_preds_list = []
+        test_dataset = TensorDataset(
+            test_enc["input_ids"], test_enc["attention_mask"],
+            test_enc.get("token_type_ids", torch.zeros_like(test_enc["input_ids"])),
+        )
+        test_loader = DataLoader(test_dataset, batch_size=BERT_BATCH_SIZE * 2)
+        for batch in test_loader:
+            input_ids, attn_mask, token_type_ids = [b.to(DEVICE) for b in batch]
+            preds = model(input_ids, attn_mask, token_type_ids)
+            test_preds_list.append(preds.cpu())
+        test_preds = torch.cat(test_preds_list).squeeze(-1).numpy()
+
+    acc = accuracy_score(test_labels, (test_preds > 0.5).astype(int))
+    prec = precision_score(test_labels, (test_preds > 0.5).astype(int))
+    rec = recall_score(test_labels, (test_preds > 0.5).astype(int))
+    f1 = f1_score(test_labels, (test_preds > 0.5).astype(int))
+    auc = roc_auc_score(test_labels, test_preds)
+
+    total_params = sum(p.numel() for p in model.parameters())
+    trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+    results = {
+        "acc": acc, "prec": prec, "rec": rec, "f1": f1, "auc": auc,
+        "train_time": train_time,
+        "preds_test": test_preds,
+        "params": {
+            "model_type": "bert",
+            "model_name": "BERT (Fine-tuned)",
+            "bert_model_name": BERT_MODEL_NAME,
+            "total_params": total_params,
+            "trainable_params": trainable_params,
+            "max_len": BERT_MAX_LEN,
+            "dropout": BERT_DROPOUT,
+            "freeze_bert": BERT_FREEZE_BERT,
+        },
+    }
+    return results, model
+
+
+
+def _make_metrics(test_labels: list[int], preds: np.ndarray, train_time: float,
+                  params: dict) -> dict:
+    """Build a standardized metrics dict for one model."""
+    bin_preds = (preds > 0.5).astype(int)
+    return {
+        "preds_test": preds,
+        "acc": accuracy_score(test_labels, bin_preds),
+        "prec": precision_score(test_labels, bin_preds),
+        "rec": recall_score(test_labels, bin_preds),
+        "f1": f1_score(test_labels, bin_preds),
+        "auc": roc_auc_score(test_labels, preds),
+        "train_time": train_time,
+        "params": params,
+    }
+
+
+def _print_summary(results: dict[str, dict], test_labels: np.ndarray) -> str:
+    """Step 6: Print comparison table and return name of best model by F1."""
+    model_order = ["LR Baseline", "Shallow MLP", "Deep MLP", "BiLSTM+Attn", "Transformer"]
+    has_bert = "BERT (Fine-tuned)" in results
+    if has_bert:
+        model_order.append("BERT (Fine-tuned)")
+
+    n_models = len(model_order)
+    print("\n" + "=" * 72)
+    print(f"  {n_models}-MODEL COMPARISON SUMMARY")
+    print("=" * 72)
+    print(f"{'Model':<20} {'Acc':>8} {'Prec':>8} {'Rec':>8} {'F1':>8} {'AUC':>8} {'Time':>8} {'Params':>10}")
+    print("-" * 92)
+    for name in model_order:
+        m = results[name]
+        n_params = m["params"].get("total_params", 0)
+        train_time = m.get("train_time", 0)
+        print(
+            f"{name:<20} {m['acc']:>8.4f} {m['prec']:>8.4f} "
+            f"{m['rec']:>8.4f} {m['f1']:>8.4f} "
+            f"{m['auc']:>8.4f} {train_time:>7.1f}s {n_params:>10,}"
+        )
+
     best_name = max(results, key=lambda n: results[n]["f1"])
     best_preds_bin = (results[best_name]["preds_test"] > 0.5).astype(int)
     print(f"\n  Best model: {best_name}")
     print(f"\n  Classification Report ({best_name}):")
     print(f"  {classification_report(test_labels, best_preds_bin, target_names=['Benign', 'Attack'])}")
+    return best_name
 
-    # —— Save artifacts ——
+
+def _save_artifacts(
+    results: dict[str, dict],
+    best_name: str,
+    vectorizer: TfidfVectorizer,
+    vocab: dict[str, int],
+    voc_size: int,
+    tfidf_classifiers: dict[str, object],
+    embed_models: dict[str, nn.Module],
+    shallow_hist: tuple,
+    deep_hist: tuple,
+    bilstm_hist: tuple,
+    transformer_hist: tuple,
+    test_labels: list[int],
+    bert_model: BertPromptClassifier | None = None,
+) -> None:
+    """Save all model artifacts, plots, and the production best_model checkpoint."""
     print("\n" + "=" * 72)
     print("  SAVING ARTIFACTS")
     print("=" * 72)
@@ -766,102 +825,135 @@ def main():
 
     # LR
     lr_path = os.path.join(OUT_DIR, "model_lr.pkl")
-    joblib.dump(lr_cls, lr_path)
+    joblib.dump(tfidf_classifiers["LR Baseline"], lr_path)
     print(f"  [OK] {lr_path}")
 
     # Shallow MLP
-    shallow_path = os.path.join(OUT_DIR, "model_shallow_mlp.pt")
-    torch.save({
-        "state_dict": shallow_model.state_dict(),
+    shallow_path = os.path.join(OUT_DIR, "model_shallow_mlp")
+    save_checkpoint({
         "input_dim": voc_size, "arch": "shallow", "dropout": 0.3,
         "model_type": "tfidf_mlp",
-    }, shallow_path)
-    print(f"  [OK] {shallow_path}")
+    }, tfidf_classifiers["Shallow MLP"].model.state_dict(), shallow_path)
+    print(f"  [OK] {shallow_path}.json + .safetensors")
 
     # Deep MLP
-    deep_path = os.path.join(OUT_DIR, "model_deep_mlp.pt")
-    torch.save({
-        "state_dict": deep_model.state_dict(),
+    deep_path = os.path.join(OUT_DIR, "model_deep_mlp")
+    save_checkpoint({
         "input_dim": voc_size, "arch": "deep", "dropout": 0.4,
         "model_type": "tfidf_mlp",
-    }, deep_path)
-    print(f"  [OK] {deep_path}")
+    }, tfidf_classifiers["Deep MLP"].model.state_dict(), deep_path)
+    print(f"  [OK] {deep_path}.json + .safetensors")
 
     # BiLSTM
-    bilstm_path = os.path.join(OUT_DIR, "model_bilstm.pt")
-    torch.save({
-        "state_dict": bilstm_model.state_dict(),
+    bilstm_path = os.path.join(OUT_DIR, "model_bilstm")
+    save_checkpoint({
         "vocab_size": len(vocab), "embed_dim": EMBED_DIM,
         "lstm_hidden": 128, "lstm_layers": 2, "fc_hidden": 64, "dropout": 0.4,
         "model_type": "bilstm",
         "metrics": {k: v for k, v in results["BiLSTM+Attn"].items() if k != "preds_test"},
-    }, bilstm_path)
-    print(f"  [OK] {bilstm_path}")
+    }, embed_models["BiLSTM+Attn"].state_dict(), bilstm_path)
+    print(f"  [OK] {bilstm_path}.json + .safetensors")
 
     # Transformer
-    transformer_path = os.path.join(OUT_DIR, "model_transformer.pt")
-    torch.save({
-        "state_dict": transformer_model.state_dict(),
+    transformer_path = os.path.join(OUT_DIR, "model_transformer")
+    save_checkpoint({
         "vocab_size": len(vocab), "d_model": EMBED_DIM, "nhead": 8, "num_layers": 3,
         "dim_feedforward": 512, "fc_hidden": 64, "dropout": 0.3, "max_len": MAX_SEQ_LEN,
         "model_type": "transformer",
         "metrics": {k: v for k, v in results["Transformer"].items() if k != "preds_test"},
-    }, transformer_path)
-    print(f"  [OK] {transformer_path}")
+    }, embed_models["Transformer"].state_dict(), transformer_path)
+    print(f"  [OK] {transformer_path}.json + .safetensors")
+
+    # BERT (if trained)
+    if bert_model is not None:
+        bert_path = os.path.join(OUT_DIR, "model_bert")
+        save_checkpoint({
+            "model_type": "bert",
+            "model_name": "BERT (Fine-tuned)",
+            "bert_model_name": BERT_MODEL_NAME,
+            "dropout": BERT_DROPOUT,
+            "freeze_bert": BERT_FREEZE_BERT,
+            "max_len": BERT_MAX_LEN,
+            "metrics": {k: v for k, v in results["BERT (Fine-tuned)"].items()
+                       if k != "preds_test"},
+        }, bert_model.state_dict(), bert_path)
+        print(f"  [OK] {bert_path}.json + .safetensors")
 
     # —— Best model for production ——
-    best_path = os.path.join(OUT_DIR, "best_model.pt")
-    tfidf_models = {"LR Baseline": lr_cls, "Shallow MLP": shallow_cls, "Deep MLP": deep_cls}
-    embed_models = {"BiLSTM+Attn": bilstm_cls, "Transformer": transformer_cls}
-    embed_raw = {"BiLSTM+Attn": bilstm_model, "Transformer": transformer_model}
-
-    if best_name in tfidf_models:
-        if best_name == "LR Baseline":
-            joblib.dump(tfidf_models[best_name], best_path)
-        else:
-            raw = shallow_model if best_name == "Shallow MLP" else deep_model
-            torch.save({
-                "state_dict": raw.state_dict(),
-                "input_dim": voc_size,
-                "arch": "shallow" if best_name == "Shallow MLP" else "deep",
-                "dropout": 0.3 if best_name == "Shallow MLP" else 0.4,
-                "model_type": "tfidf_mlp",
-                "model_name": best_name,
-                "metrics": {k: v for k, v in results[best_name].items() if k != "preds_test"},
-            }, best_path)
-    else:
-        raw = embed_raw[best_name]
-        arch_cfg = {
-            "BiLSTM+Attn": {
-                "vocab_size": len(vocab), "embed_dim": EMBED_DIM,
-                "lstm_hidden": 128, "lstm_layers": 2, "fc_hidden": 64, "dropout": 0.4,
-                "model_type": "bilstm", "model_name": best_name,
-            },
-            "Transformer": {
-                "vocab_size": len(vocab), "d_model": EMBED_DIM, "nhead": 8, "num_layers": 3,
-                "dim_feedforward": 512, "fc_hidden": 64, "dropout": 0.3, "max_len": MAX_SEQ_LEN,
-                "model_type": "transformer", "model_name": best_name,
-            },
-        }[best_name]
-        arch_cfg["state_dict"] = raw.state_dict()
-        arch_cfg["metrics"] = {k: v for k, v in results[best_name].items() if k != "preds_test"}
-        torch.save(arch_cfg, best_path)
-
-    print(f"  [OK] {best_path} (best: {best_name})")
+    best_path = os.path.join(OUT_DIR, "best_model")
+    _save_best_model(best_name, best_path, results, tfidf_classifiers, embed_models,
+                     bert_model, voc_size)
 
     # —— Plots ——
     curves_path = os.path.join(OUT_DIR, "training_curves.png")
-    plot_training_curves(shallow_hist, deep_hist, curves_path)
+    _plot_training_curves_pair(
+        shallow_hist, deep_hist, "Shallow MLP", "Deep MLP",
+        "Training Curves — MLP Models", curves_path,
+    )
 
     embed_curves_path = os.path.join(OUT_DIR, "training_curves_embedding.png")
-    plot_training_curves_embedding(bilstm_hist, transformer_hist, embed_curves_path)
+    _plot_training_curves_pair(
+        bilstm_hist, transformer_hist, "BiLSTM+Attn", "Transformer",
+        "Training Curves — Embedding Models", embed_curves_path,
+    )
 
     comp_path = os.path.join(OUT_DIR, "model_comparison.png")
     plot_model_comparison_5models(
-        results, X_test_np, X_test_ids, y_test_np, test_texts, comp_path,
-        bilstm_cls=bilstm_cls, transformer_cls=transformer_cls,
+        results, np.array(test_labels), comp_path,
     )
 
+
+def _save_best_model(best_name: str, best_path: str, results: dict, tfidf_classifiers: dict,
+                     embed_models: dict, bert_classifier=None, voc_size: int = 5000) -> None:
+    """Save the best model as production checkpoint, handling all formats."""
+    if best_name in tfidf_classifiers:
+        if best_name == "LR Baseline":
+            pkl_path = os.path.join(OUT_DIR, "best_model.pkl")
+            joblib.dump(tfidf_classifiers[best_name], pkl_path)
+            print(f"  [OK] {pkl_path} (best: {best_name})")
+        else:
+            cls = tfidf_classifiers[best_name]
+            params = results[best_name]["params"]
+            save_checkpoint({
+                "input_dim": voc_size,
+                "arch": params.get("arch", "shallow"),
+                "dropout": params.get("dropout", 0.3),
+                "model_type": "tfidf_mlp",
+                "model_name": best_name,
+                "metrics": {k: v for k, v in results[best_name].items() if k != "preds_test"},
+            }, cls.model.state_dict(), best_path)
+            print(f"  [OK] {best_path}.json + .safetensors (best: {best_name})")
+    elif best_name == "BERT (Fine-tuned)" and bert_classifier is not None:
+        params = results[best_name]["params"]
+        save_checkpoint({
+            "model_type": "bert",
+            "model_name": best_name,
+            "bert_model_name": params.get("bert_model_name", "bert-base-uncased"),
+            "dropout": params.get("dropout", 0.3),
+            "freeze_bert": params.get("freeze_bert", False),
+            "max_len": params.get("max_len", 256),
+            "metrics": {k: v for k, v in results[best_name].items() if k != "preds_test"},
+        }, bert_classifier.state_dict(), best_path)
+        print(f"  [OK] {best_path}.json + .safetensors (best: {best_name})")
+    else:
+        raw = embed_models[best_name]
+        params = results[best_name]["params"]
+        cfg = {
+            "model_type": params.get("model_type", "bilstm"),
+            "model_name": best_name,
+        }
+        for key in ("vocab_size", "embed_dim", "d_model", "nhead", "num_layers",
+                     "dim_feedforward", "lstm_hidden", "lstm_layers", "fc_hidden",
+                     "dropout", "max_len"):
+            if key in params:
+                cfg[key] = params[key]
+        cfg["metrics"] = {k: v for k, v in results[best_name].items() if k != "preds_test"}
+        save_checkpoint(cfg, raw.state_dict(), best_path)
+        print(f"  [OK] {best_path}.json + .safetensors (best: {best_name})")
+
+
+def _print_completion(results: dict, best_name: str) -> None:
+    """Print final training summary."""
     print("\n" + "=" * 72)
     print("  TRAINING COMPLETE")
     print("=" * 72)
@@ -873,8 +965,66 @@ def main():
     print(f"    F1-score:  {best['f1']:.4f}")
     print(f"    ROC-AUC:   {best['auc']:.4f}")
 
+
+# ================================================================
+# Main
+# ================================================================
+
+
+def main(train_bert: bool = False):
+    n_models = 6 if train_bert else 5
+    print("=" * 72)
+    print(f"  LLM-Shield Semantic Model Training ({n_models}-Model Comparison)")
+    print(f"  Device: {DEVICE}")
+    print(f"  TF-IDF: max_features={MAX_FEATURES}  |  Embedding: char-level vocab={VOCAB_SIZE}, max_len={MAX_SEQ_LEN}, emb={EMBED_DIM}d")
+    if train_bert:
+        print(f"  BERT:   model={BERT_MODEL_NAME}  max_len={BERT_MAX_LEN}  epochs={BERT_EPOCHS}  batch={BERT_BATCH_SIZE}")
+    print("=" * 72)
+
+    # 1. Prepare data
+    train_texts, train_labels, val_texts, val_labels, test_texts, test_labels = _prepare_data()
+    results: dict[str, dict] = {}
+
+    # 2-3. TF-IDF pipeline
+    vectorizer, tfidf_results, tfidf_cls, shallow_hist, deep_hist, voc_size = \
+        _train_tfidf_models(train_texts, train_labels, val_texts, val_labels, test_texts, test_labels)
+    results.update(tfidf_results)
+
+    # 4-5. Embedding pipeline
+    vocab, embed_results, embed_models, bilstm_hist, transformer_hist = \
+        _train_embedding_models(train_texts, train_labels, val_texts, val_labels, test_texts, test_labels)
+    results.update(embed_results)
+
+    bert_model = None
+    if train_bert:
+        # 6. BERT fine-tuning
+        print("\n" + "=" * 72)
+        print("  [6/6] Fine-tuning BERT for prompt injection detection")
+        print("=" * 72)
+        bert_results, bert_model = _train_bert_model(
+            train_texts, train_labels, val_texts, val_labels, test_texts, test_labels,
+        )
+        results["BERT (Fine-tuned)"] = bert_results
+
+    # Summary
+    best_name = _print_summary(results, test_labels)
+
+    # Save artifacts
+    _save_artifacts(
+        results, best_name, vectorizer, vocab, voc_size,
+        tfidf_cls, embed_models,
+        shallow_hist, deep_hist, bilstm_hist, transformer_hist,
+        test_labels, bert_model,
+    )
+
+    _print_completion(results, best_name)
     return results, best_name
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description="Train LLM-Shield semantic models")
+    parser.add_argument("--bert", action="store_true",
+                        help="Include BERT fine-tuning (requires significant compute)")
+    args = parser.parse_args()
+    main(train_bert=args.bert)

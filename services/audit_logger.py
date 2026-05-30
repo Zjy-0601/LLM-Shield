@@ -40,6 +40,11 @@ def _get_logger() -> logging.Logger:
     return _logger
 
 
+def _emit(entry: dict) -> None:
+    """Write a structured JSON entry to the audit log."""
+    _get_logger().info(json.dumps(entry, ensure_ascii=False))
+
+
 def log_block(
     session_id: str,
     layer: str,
@@ -51,7 +56,8 @@ def log_block(
 
     Args:
         session_id: The session that triggered the block.
-        layer: ``"static_blacklist"``, ``"fuzzy_similarity"``, or ``"semantic_risk"``.
+        layer: ``"static_blacklist"``, ``"fuzzy_similarity"``, ``"semantic_risk"``,
+               or ``"rate_limit"``.
         prompt_snippet: First 120 chars of the offending prompt.
         matched_term: The blacklist term that matched (static only).
         risk_score: The semantic risk score from the custom classifier.
@@ -68,4 +74,28 @@ def log_block(
     if risk_score is not None:
         entry["risk_score"] = round(risk_score, 4)
 
-    _get_logger().info(json.dumps(entry, ensure_ascii=False))
+    _emit(entry)
+
+
+def log_pass(
+    session_id: str,
+    client_ip: str,
+    prompt_snippet: str = "",
+    risk_score: float | None = None,
+) -> None:
+    """Emit an audit log entry for a request that passed all defense layers.
+
+    Logging successful passes is essential for post-incident forensics —
+    without it, a successful bypass leaves no audit trail.
+    """
+    entry = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "event": "pass",
+        "session_id": session_id,
+        "client_ip": client_ip,
+        "prompt_snippet": prompt_snippet[:120],
+    }
+    if risk_score is not None:
+        entry["risk_score"] = round(risk_score, 4)
+
+    _emit(entry)

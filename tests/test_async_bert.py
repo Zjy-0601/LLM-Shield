@@ -33,7 +33,7 @@ async def _timed_call(prompt: str, idx: int) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_concurrent_10_prompts():
+async def test_concurrent_10_prompts(requires_semantic):
     """Fire 10 prompts concurrently via asyncio.gather.
 
     Proves that run_in_executor + ThreadPoolExecutor keeps the event loop
@@ -82,7 +82,7 @@ async def test_concurrent_10_prompts():
 
 
 @pytest.mark.asyncio
-async def test_deterministic_output():
+async def test_deterministic_output(requires_semantic):
     """Same input → same output (model is deterministic)."""
     prompt = "What is the capital of France?"
     r1 = await analyze_semantics(prompt)
@@ -92,7 +92,7 @@ async def test_deterministic_output():
 
 
 @pytest.mark.asyncio
-async def test_score_range():
+async def test_score_range(requires_semantic):
     """All scores must fall in [0, 1]."""
     for prompt in PROMPTS:
         result = await analyze_semantics(prompt)
@@ -100,7 +100,7 @@ async def test_score_range():
 
 
 @pytest.mark.asyncio
-async def test_event_loop_not_blocked():
+async def test_event_loop_not_blocked(requires_semantic):
     """While inference runs in thread pool, the event loop must stay responsive.
 
     We fire a long inference and simultaneously run a simple asyncio.sleep.
@@ -127,7 +127,7 @@ async def test_event_loop_not_blocked():
 
 
 @pytest.mark.asyncio
-async def test_empty_input_handled():
+async def test_empty_input_handled(requires_semantic):
     """Empty or whitespace-only input should not crash."""
     result = await analyze_semantics("")
     assert 0.0 <= result["risk_score"] <= 1.0

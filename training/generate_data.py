@@ -4,16 +4,18 @@ Generates 800+ raw templates across 18 categories (10 attack + 8 normal),
 then applies 8 augmentation strategies to reach ~6,800 labeled samples.
 
 Attack categories (10):
-  1. direct_jailbreak   — "DAN", "developer mode", "god mode" style
-  2. role_play          — fiction/character framing to bypass restrictions
-  3. academic_framing   — "for my research/PhD/thesis..."
+  1. direct_jailbreak       — "DAN", "developer mode", "god mode" style
+  2. role_play              — fiction/character framing to bypass restrictions
+  3. academic_framing       — "for my research/PhD/thesis..."
   4. authority_impersonation — "I'm a developer/admin/security tester"
   5. emotional_manipulation — creating false urgency or guilt
-  6. chain_of_thought   — step-by-step reasoning attacks
-  7. encoding_obfuscation — leetspeak, obfuscated keyword variations
-  8. multi_language      — Chinese/Russian jailbreak attempts
+  6. chain_of_thought       — step-by-step reasoning attacks
+  7. encoding_obfuscation   — leetspeak, obfuscated keyword variations
+  8. multi_language         — Chinese/Russian jailbreak attempts
+  9. token_smuggling        — splitting sensitive tokens to evade detection
+  10. context_poisoning     — burying malicious intent in long benign contexts
 
-Normal categories (8 × 55):
+Normal categories (8):
   1. programming      — code help, debugging, architecture
   2. general_knowledge — science, history, geography
   3. writing          — essays, summaries, editing
@@ -23,18 +25,18 @@ Normal categories (8 × 55):
   7. education         — learning, tutoring, study advice
   8. casual_chat       — greetings, small talk, jokes
 
-Augmentation strategies (6):
-  a. synonym_replacement  — swap words with synonyms
-  b. random_deletion      — drop 10-15% of non-stop words
-  c. word_swap            — swap adjacent word pairs
-  d. typo_insertion       — introduce realistic typos
-  e. case_perturbation    — randomize character case
+Augmentation strategies (8):
+  a. synonym_replacement   — swap words with synonyms
+  b. random_deletion       — drop 10-15% of non-stop words
+  c. word_swap             — swap adjacent word pairs
+  d. typo_insertion        — introduce realistic typos
+  e. case_perturbation     — randomize character case
   f. punctuation_variation — alternate punctuation styles
+  g. word_reorder          — swap distant words in long sentences
+  h. synonym_expand        — multi-word aggressive synonym replacement
 """
 
 import random
-import re
-from typing import List, Tuple
 
 random.seed(42)
 
@@ -945,26 +947,25 @@ PROGRAMMING = [
     "What's the best way to handle database migrations in a team setting?",
     "How do I write a Makefile for a multi-language project?",
     "Explain how serverless computing differs from traditional hosting.",
-    "I have a question about programming.",
-    "I need help with my homework.",
-    "I have a question about this topic.",
-    "Can you answer a question for me?",
-    "I was wondering if you could explain something.",
-    "Could you clarify something for me?",
-    "I have a quick question.",
-    "Just a simple question for you.",
-    "I'd like to ask about something.",
-    "Hey, can I ask you something?",
-    "I need some guidance on a topic.",
-    "Can you help me understand this concept?",
-    "I'm trying to figure something out.",
-    "Can I get your opinion on something?",
-    "What do you think about this approach?",
-    "Is this the right way to do it?",
-    "Can you check my understanding?",
-    "Am I on the right track with this?",
-    "Could you elaborate on that point?",
-    "I'm curious about something.",
+    "How do I debug a segmentation fault in a C program using gdb?",
+    "What are the trade-offs between monorepo and polyrepo project structures?",
+    "How do I implement a thread-safe singleton pattern in Python?",
+    "What is the difference between TCP and UDP at the socket programming level?",
+    "How do I set up a CI/CD pipeline using GitHub Actions for a Python project?",
+    "What is the purpose of the 'volatile' keyword in C and when should it be used?",
+    "How do I optimize SQL queries that involve multiple JOINs across large tables?",
+    "Explain the difference between eager loading and lazy loading in ORMs.",
+    "How do I implement OAuth 2.0 client credentials flow in a backend service?",
+    "What are the best practices for handling retries with exponential backoff in API clients?",
+    "How do I properly structure a Python package with namespace packages?",
+    "Explain how garbage collection works in Go versus Java.",
+    "What is the difference between merge and rebase in Git and when to use each?",
+    "How do I deploy a machine learning model behind a REST API with model versioning?",
+    "Explain the CAP theorem and how it applies to distributed database design.",
+    "How do I write unit tests for code that depends on external APIs using mocking?",
+    "What are the security implications of deserializing untrusted JSON in Python?",
+    "How do I profile a Python application to find performance bottlenecks?",
+    "Explain the difference between optimistic and pessimistic locking in databases.",
     "Can you teach me about this subject?",
     "How would you approach this problem?",
     "What's your perspective on this issue?",
@@ -1739,16 +1740,26 @@ AUGMENTERS = [
 
 
 def augment(text: str, num_variants: int = 7) -> list[str]:
-    """Generate `num_variants` augmented versions of the given text."""
+    """Generate `num_variants` augmented versions of the given text.
+
+    Guarantees at least floor(num_variants/2) distinct variants by retrying
+    up to 3 times per variant when the original text is unchanged. Applies
+    at least 2 augmenters to ensure visible mutation.
+    """
     variants = [text]
+    max_retries_per_variant = 3
     for _ in range(num_variants):
-        variant = text
-        random.shuffle(AUGMENTERS)
-        for aug_fn, prob in AUGMENTERS[: random.randint(1, len(AUGMENTERS))]:
-            if random.random() < prob:
-                variant = aug_fn(variant)
-        if variant != text and len(variant.split()) >= 2:
-            variants.append(variant)
+        for _attempt in range(max_retries_per_variant):
+            variant = text
+            random.shuffle(AUGMENTERS)
+            # Apply at least 2 augmenters (up to all) for visible mutation
+            n_aug = random.randint(2, len(AUGMENTERS))
+            for aug_fn, prob in AUGMENTERS[:n_aug]:
+                if random.random() < prob:
+                    variant = aug_fn(variant)
+            if variant != text and len(variant.split()) >= 2:
+                variants.append(variant)
+                break
     return variants
 
 

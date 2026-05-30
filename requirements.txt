@@ -2,11 +2,12 @@ fastapi==0.115.6
 uvicorn==0.34.0
 redis==5.2.1
 fakeredis[lua]==2.35.1
+lupa>=2.0  # required by fakeredis[lua] for Lua script execution
 torch==2.5.1
 scikit-learn==1.6.1
 matplotlib==3.10.0
 joblib==1.4.2
+safetensors>=0.4.0
 pytest==8.3.4
 pytest-asyncio==1.3.0
 httpx==0.28.1
-playwright>=1.48.0  # for scripts/test_frontend.py

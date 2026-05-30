@@ -95,11 +95,6 @@ class TfidfClassifier:
             probs = self.model(x_tensor)
         return probs.cpu().numpy().tolist()
 
-    def predict(self, texts: list[str], threshold: float = 0.5) -> list[int]:
-        """Return binary predictions."""
-        probs = self.predict_proba(texts)
-        return [1 if p > threshold else 0 for p in probs]
-
 
 class SklearnClassifier:
     """Wraps TF-IDF + LogisticRegression for inference."""
@@ -114,7 +109,3 @@ class SklearnClassifier:
         if hasattr(self.model, "predict_proba"):
             return self.model.predict_proba(X)[:, 1].tolist()
         return self.model.decision_function(X).tolist()
-
-    def predict(self, texts: list[str], threshold: float = 0.5) -> list[int]:
-        probs = self.predict_proba(texts)
-        return [1 if p > threshold else 0 for p in probs]

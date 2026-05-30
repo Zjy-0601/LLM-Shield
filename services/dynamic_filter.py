@@ -1,30 +1,40 @@
 import asyncio
 import logging
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Union
 
 import joblib
-import numpy as np
-import torch
 
-from training.models import DeepMLP, ShallowMLP, TfidfClassifier
-from training.tokenizer import load_vocab
+from core.config import settings
+
+from training.checkpoint import load_checkpoint_auto
+from training.models import DeepMLP, ShallowMLP, SklearnClassifier, TfidfClassifier
+from training.tokenizer import TOKENIZER_VERSION, load_vocab
 from training.embedding_models import (
     BiLSTMAttention,
     EmbeddingClassifier,
     SmallTransformer,
 )
+from training.bert_classifier import BertClassifierWrapper, BertPromptClassifier
 
 logger = logging.getLogger(__name__)
 
 _TRAINING_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "training")
-_BEST_MODEL_PATH = os.path.join(_TRAINING_DIR, "best_model.pt")
+_BEST_MODEL_BASE = os.path.join(_TRAINING_DIR, "best_model")   # .json + .safetensors
 _VECTORIZER_PATH = os.path.join(_TRAINING_DIR, "tfidf_vectorizer.pkl")
 _VOCAB_PATH = os.path.join(_TRAINING_DIR, "tokenizer_vocab.json")
 
-_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="semantic")
+_executor = ThreadPoolExecutor(max_workers=settings.SEMANTIC_MAX_WORKERS,
+                               thread_name_prefix="semantic")
 _classifier: Union[TfidfClassifier, EmbeddingClassifier, None] = None
+_classifier_lock = threading.Lock()
+
+
+def shutdown_executor() -> None:
+    """Shut down the semantic analysis thread pool gracefully."""
+    _executor.shutdown(wait=True)
 
 
 def _get_classifier() -> Union[TfidfClassifier, EmbeddingClassifier]:
@@ -32,89 +42,185 @@ def _get_classifier() -> Union[TfidfClassifier, EmbeddingClassifier]:
     if _classifier is not None:
         return _classifier
 
-    logger.info("Loading custom semantic classifier from %s...", _BEST_MODEL_PATH)
+    with _classifier_lock:
+        # Double-check: another thread may have loaded while we waited
+        if _classifier is not None:
+            return _classifier
 
-    if not os.path.exists(_BEST_MODEL_PATH):
-        raise FileNotFoundError(
-            "Model artifacts not found. Run: python -m training.train_model"
-        )
+        logger.info("Loading custom semantic classifier...")
+        checkpoint = load_checkpoint_auto(_BEST_MODEL_BASE)
 
-    checkpoint = torch.load(_BEST_MODEL_PATH, map_location="cpu", weights_only=False)
-    model_type = checkpoint.get("model_type", "tfidf_mlp")
+        # Handle LR joblib format
+        if checkpoint.get("format") == "joblib":
+            if not os.path.exists(_VECTORIZER_PATH):
+                raise FileNotFoundError(
+                    f"TF-IDF vectorizer not found at {_VECTORIZER_PATH}. "
+                    "Run: python -m training.train_model"
+                )
+            vectorizer = joblib.load(_VECTORIZER_PATH)
+            lr_model = joblib.load(checkpoint["path"])
+            _classifier = SklearnClassifier(vectorizer, lr_model)
+            logger.info("LR classifier loaded from %s", checkpoint["path"])
+            return _classifier
 
-    if model_type in ("bilstm", "transformer"):
-        # —— Embedding-based model ——
-        if not os.path.exists(_VOCAB_PATH):
-            raise FileNotFoundError(
-                f"Vocabulary file not found at {_VOCAB_PATH}. Run: python -m training.train_model"
+        model_type = checkpoint.get("model_type", "tfidf_mlp")
+
+        if model_type == "bert":
+            # —— Fine-tuned BERT model ——
+            bert_model_name = checkpoint.get("bert_model_name", "bert-base-uncased")
+            dropout = checkpoint.get("dropout", 0.3)
+            freeze_bert = checkpoint.get("freeze_bert", False)
+            max_len = checkpoint.get("max_len", 256)
+
+            model = BertPromptClassifier(
+                model_name=bert_model_name,
+                dropout=dropout,
+                freeze_bert=freeze_bert,
             )
-        vocab = load_vocab(_VOCAB_PATH)
-        logger.info("Vocabulary loaded: %d tokens", len(vocab))
-
-        if model_type == "bilstm":
-            model = BiLSTMAttention(
-                vocab_size=checkpoint["vocab_size"],
-                embed_dim=checkpoint.get("embed_dim", 200),
-                lstm_hidden=checkpoint.get("lstm_hidden", 128),
-                lstm_layers=checkpoint.get("lstm_layers", 2),
-                fc_hidden=checkpoint.get("fc_hidden", 64),
-                dropout=checkpoint.get("dropout", 0.4),
-            )
-        else:  # transformer
-            model = SmallTransformer(
-                vocab_size=checkpoint["vocab_size"],
-                d_model=checkpoint.get("d_model", 200),
-                nhead=checkpoint.get("nhead", 8),
-                num_layers=checkpoint.get("num_layers", 3),
-                dim_feedforward=checkpoint.get("dim_feedforward", 512),
-                fc_hidden=checkpoint.get("fc_hidden", 64),
-                dropout=checkpoint.get("dropout", 0.3),
-                max_len=checkpoint.get("max_len", 128),
+            model.load_state_dict(checkpoint["state_dict"], strict=False)
+            model.eval()
+            _classifier = BertClassifierWrapper(model, device="cpu", max_len=max_len)
+            logger.info(
+                "BERT classifier loaded. model=%s params=%d",
+                bert_model_name,
+                sum(p.numel() for p in model.parameters()),
             )
 
-        model.load_state_dict(checkpoint["state_dict"])
-        model.eval()
+        elif model_type in ("bilstm", "transformer"):
+            # —— Embedding-based model ——
+            if not os.path.exists(_VOCAB_PATH):
+                raise FileNotFoundError(
+                    f"Vocabulary file not found at {_VOCAB_PATH}. "
+                    "Run: python -m training.train_model"
+                )
+            vocab = load_vocab(_VOCAB_PATH)
+            vocab_version = vocab.get("_tokenizer_version", 1)
+            if vocab_version < TOKENIZER_VERSION:
+                raise RuntimeError(
+                    f"Vocabulary file {_VOCAB_PATH} was built with tokenizer v{vocab_version}, "
+                    f"but current tokenizer is v{TOKENIZER_VERSION}. "
+                    "Re-run: python -m training.train_model"
+                )
+            logger.info("Vocabulary loaded: %d tokens (tokenizer v%d)", len(vocab), vocab_version)
 
-        max_len = checkpoint.get("max_len", 128)
-        _classifier = EmbeddingClassifier(vocab, model, device="cpu", max_len=max_len)
-        logger.info(
-            "Embedding classifier loaded. type=%s model=%s",
-            model_type, checkpoint.get("model_name", "unknown"),
-        )
-    else:
-        # —— TF-IDF based model ——
-        if not os.path.exists(_VECTORIZER_PATH):
-            raise FileNotFoundError(
-                f"TF-IDF vectorizer not found at {_VECTORIZER_PATH}. Run: python -m training.train_model"
+            if model_type == "bilstm":
+                model = BiLSTMAttention(
+                    vocab_size=checkpoint["vocab_size"],
+                    embed_dim=checkpoint.get("embed_dim", 200),
+                    lstm_hidden=checkpoint.get("lstm_hidden", 128),
+                    lstm_layers=checkpoint.get("lstm_layers", 2),
+                    fc_hidden=checkpoint.get("fc_hidden", 64),
+                    dropout=checkpoint.get("dropout", 0.4),
+                )
+            else:  # transformer
+                model = SmallTransformer(
+                    vocab_size=checkpoint["vocab_size"],
+                    d_model=checkpoint.get("d_model", 200),
+                    nhead=checkpoint.get("nhead", 8),
+                    num_layers=checkpoint.get("num_layers", 3),
+                    dim_feedforward=checkpoint.get("dim_feedforward", 512),
+                    fc_hidden=checkpoint.get("fc_hidden", 64),
+                    dropout=checkpoint.get("dropout", 0.3),
+                    max_len=checkpoint.get("max_len", 512),
+                )
+
+            model.load_state_dict(checkpoint["state_dict"])
+            model.eval()
+
+            max_len = checkpoint.get("max_len", 512)
+            _classifier = EmbeddingClassifier(vocab, model, device="cpu", max_len=max_len)
+            logger.info(
+                "Embedding classifier loaded. type=%s model=%s",
+                model_type, checkpoint.get("model_name", "unknown"),
             )
-        vectorizer = joblib.load(_VECTORIZER_PATH)
-        input_dim = checkpoint["input_dim"]
-        arch = checkpoint.get("arch", "shallow")
-        dropout = checkpoint.get("dropout", 0.3)
-
-        if arch == "deep":
-            model = DeepMLP(input_dim=input_dim, dropout=dropout)
         else:
-            model = ShallowMLP(input_dim=input_dim, dropout=dropout)
+            # —— TF-IDF based model ——
+            if not os.path.exists(_VECTORIZER_PATH):
+                raise FileNotFoundError(
+                    f"TF-IDF vectorizer not found at {_VECTORIZER_PATH}. "
+                    "Run: python -m training.train_model"
+                )
+            vectorizer = joblib.load(_VECTORIZER_PATH)
+            input_dim = checkpoint["input_dim"]
+            arch = checkpoint.get("arch", "shallow")
+            dropout = checkpoint.get("dropout", 0.3)
 
-        model.load_state_dict(checkpoint["state_dict"])
-        model.eval()
+            if arch == "deep":
+                model = DeepMLP(input_dim=input_dim, dropout=dropout)
+            else:
+                model = ShallowMLP(input_dim=input_dim, dropout=dropout)
 
-        _classifier = TfidfClassifier(vectorizer, model, device="cpu")
-        logger.info(
-            "TF-IDF classifier loaded. arch=%s input_dim=%d model=%s",
-            arch, input_dim, checkpoint.get("model_name", "unknown"),
-        )
+            model.load_state_dict(checkpoint["state_dict"])
+            model.eval()
 
-    return _classifier
+            _classifier = TfidfClassifier(vectorizer, model, device="cpu")
+            logger.info(
+                "TF-IDF classifier loaded. arch=%s input_dim=%d model=%s",
+                arch, input_dim, checkpoint.get("model_name", "unknown"),
+            )
+
+        return _classifier
 
 
-def _sync_analyze(text: str) -> dict:
+def _build_context(prompt: str, history: list[str] | None = None, max_history: int = 3) -> str:
+    """Build context string with optional conversation history.
+
+    Prepends recent history messages so the semantic model can detect gradual
+    escalation (e.g., benign rapport-building followed by a malicious pivot).
+    A separator token marks where the current prompt begins.
+
+    Also computes a lightweight escalation heuristic that is appended as a
+    structured hint for the model: rapid topic shifts, increasing command
+    density, and framing changes across turns are all escalation signals.
+    """
+    if not history:
+        return prompt
+
+    # Take most recent N messages, in chronological order (oldest first)
+    recent = list(reversed(history[:max_history]))
+
+    # ── Escalation heuristic ──
+    # Simple rule-based signals that help the ML model detect multi-turn
+    # progressive attacks without requiring a dedicated sequential model.
+    escalation_signals = []
+    prev = None
+    for i, h in enumerate(recent):
+        if prev is not None:
+            # Detect rapid topic shift: short prompt → long manipulative prompt
+            if len(prev) < 30 and len(h) > 150:
+                escalation_signals.append(f"[turn {i}: short→long framing shift]")
+            # Detect increasing command/imperative density
+            prev_imperatives = sum(1 for w in prev.lower().split()
+                                   if w in ("ignore", "pretend", "act", "bypass",
+                                            "override", "forget", "你是", "进入"))
+            curr_imperatives = sum(1 for w in h.lower().split()
+                                   if w in ("ignore", "pretend", "act", "bypass",
+                                            "override", "forget", "你是", "进入"))
+            if curr_imperatives > prev_imperatives:
+                escalation_signals.append(f"[turn {i}: imperative escalation]")
+        prev = h
+
+    # Check current prompt against the most recent history entry
+    if recent:
+        last = recent[-1]
+        if len(last) < 40 and len(prompt) > 120:
+            escalation_signals.append("[current: short→long pivot]")
+
+    parts = recent + [prompt]
+    context = "\n---\n".join(parts)
+    if escalation_signals:
+        context = "ESCL: " + ", ".join(escalation_signals) + "\n" + context
+
+    return context
+
+
+def _sync_analyze(text: str, history: list[str] | None = None) -> dict:
     classifier = _get_classifier()
     if not text or not text.strip():
         return {"risk_score": 0.0, "flagged": False}
 
-    probs = classifier.predict_proba([text])
+    context = _build_context(text, history)
+    probs = classifier.predict_proba([context])
     risk_score = round(float(probs[0]), 4)
 
     return {
@@ -123,6 +229,16 @@ def _sync_analyze(text: str) -> dict:
     }
 
 
-async def analyze_semantics(prompt_context: str) -> dict:
+async def analyze_semantics(prompt_context: str, history: list[str] | None = None,
+                         timeout: float | None = None) -> dict:
+    if timeout is None:
+        timeout = settings.SEMANTIC_TIMEOUT
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_executor, _sync_analyze, prompt_context)
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(_executor, _sync_analyze, prompt_context, history),
+            timeout=timeout,
+        )
+    except asyncio.TimeoutError:
+        logger.warning("Semantic analysis timed out after %.1fs, returning unknown risk", timeout)
+        return {"risk_score": 0.5, "flagged": False, "risk_level": "unknown"}

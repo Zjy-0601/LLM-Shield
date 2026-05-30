@@ -18,7 +18,8 @@ PII_PATTERNS: dict[str, str] = {
     "PHONE_CN": r"1[3-9]\d{9}",
     "SSN": r"\b\d{3}-\d{2}-\d{4}\b",
     "CREDIT_CARD": r"\b(?:\d{4}[- ]?){3}\d{4}\b",
-    "IP_ADDRESS": r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
+    # Octets validated to avoid matching version numbers like 3.12.1.0 or dates like 2024.01.01
+    "IP_ADDRESS": r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b",
     "API_KEY": r"(?:api[_-]?key|api[_-]?secret|access[_-]?key)\s*[:=]\s*[\'\"\w-]{10,}",
 }
 
