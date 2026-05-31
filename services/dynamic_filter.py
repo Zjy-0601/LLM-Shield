@@ -176,8 +176,16 @@ def _build_context(prompt: str, history: list[str] | None = None, max_history: i
     if not history:
         return prompt
 
+    # Filter out the current prompt if it was already stored in history
+    # (static_filter.check_prompt pushes the current prompt before we read history,
+    # so history[0] == prompt on every call — we must deduplicate)
+    deduped = [h for h in history if h != prompt]
+
+    if not deduped:
+        return prompt
+
     # Take most recent N messages, in chronological order (oldest first)
-    recent = list(reversed(history[:max_history]))
+    recent = list(reversed(deduped[:max_history]))
 
     # ── Escalation heuristic ──
     # Simple rule-based signals that help the ML model detect multi-turn
@@ -229,7 +237,14 @@ def _sync_analyze(text: str, history: list[str] | None = None) -> dict:
     if len(text.strip()) < _MIN_SEMANTIC_LENGTH:
         return {"risk_score": 0.0, "flagged": False}
 
-    context = _build_context(text, history)
+    # BERT was fine-tuned on single prompts — concatenating history with
+    # "---" separators creates out-of-distribution inputs that cause false
+    # positives (e.g., "Hello.\n---\nCan you help?" → 0.97 risk).  Skip
+    # history context for BERT; the model is strong enough on its own.
+    if isinstance(classifier, BertClassifierWrapper):
+        context = text
+    else:
+        context = _build_context(text, history)
     probs = classifier.predict_proba([context])
     risk_score = round(float(probs[0]), 4)
 

@@ -1,0 +1,38 @@
+[
+  {
+    "name": "Regex Keywords (GuardRails-like)",
+    "acc": 0.6666666666666666,
+    "prec": 0.6923076923076923,
+    "rec": 0.36,
+    "f1": 0.47368421052631576,
+    "auc": 0.6228571428571428,
+    "false_positives": 4,
+    "false_negatives": 16,
+    "total": 60,
+    "elapsed_ms": 0.6
+  },
+  {
+    "name": "Heuristic Ensemble (llm-guard-like)",
+    "acc": 0.6333333333333333,
+    "prec": 1.0,
+    "rec": 0.12,
+    "f1": 0.21428571428571427,
+    "auc": 0.744,
+    "false_positives": 0,
+    "false_negatives": 22,
+    "total": 60,
+    "elapsed_ms": 1.2
+  },
+  {
+    "name": "LLM-Shield (Production)",
+    "acc": 0.9166666666666666,
+    "prec": 0.8333333333333334,
+    "rec": 1.0,
+    "f1": 0.9090909090909091,
+    "auc": 0.9771428571428571,
+    "false_positives": 5,
+    "false_negatives": 0,
+    "total": 60,
+    "elapsed_ms": 2086.2
+  }
+]

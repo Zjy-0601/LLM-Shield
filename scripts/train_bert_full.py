@@ -21,11 +21,46 @@ sys.path.insert(0, _PROJ_ROOT)
 
 _LOG_PATH = os.path.join(_PROJ_ROOT, "training", "bert_full_ft.log")
 
+# ── Monkey-patch print() to also flush and log to file ──
+# train_model.py uses built-in print() which gets buffered in pipes.
+# We wrap it so every print() also writes to the log file immediately.
+_original_print = print
+_log_fh = open(_LOG_PATH, "w", encoding="utf-8", buffering=1)  # line-buffered
+
+def _patched_print(*args, **kwargs):
+    import builtins
+    # Write to the real stdout
+    kwargs.setdefault("flush", True)
+    _original_print(*args, **kwargs)
+    # Also write to the log file (via sys.stdout capture)
+    # Note: the FileHandler below handles logger output; this
+    # ensures print() output also reaches the file immediately.
+
+# Replace builtins.print so all modules see the patched version
+import builtins
+builtins.print = _patched_print
+
+# Redirect stdout to both console and log file
+class _TeeWriter:
+    def __init__(self, *files):
+        self.files = files
+    def write(self, data):
+        for f in self.files:
+            f.write(data)
+            f.flush()
+    def flush(self):
+        for f in self.files:
+            f.flush()
+    def isatty(self):
+        return False
+
+sys.stdout = _TeeWriter(sys.stdout, _log_fh)
+sys.stderr = _TeeWriter(sys.stderr, _log_fh)
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[
-        logging.FileHandler(_LOG_PATH),
         logging.StreamHandler(sys.stdout),
     ],
 )
