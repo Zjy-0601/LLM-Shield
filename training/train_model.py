@@ -94,14 +94,17 @@ WEIGHT_DECAY = 1e-5
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# ——— BERT Config (fine-tuning) ———
+# ——— BERT Config (full transfer-learning fine-tuning) ———
 BERT_MODEL_NAME = os.path.join(OUT_DIR, "bert-base-uncased")  # local copy from ModelScope
 BERT_MAX_LEN = 256
-BERT_BATCH_SIZE = 8       # small batches for CPU / limited GPU
-BERT_LR = 2e-5
-BERT_EPOCHS = 3           # fine-tuning needs few epochs
+BERT_BATCH_SIZE = 8        # small batches for CPU / limited GPU
+BERT_GRAD_ACCUM = 4        # effective batch_size = 8 × 4 = 32
+BERT_LR = 2e-5             # classifier head
+BERT_BACKBONE_LR = 5e-6    # BERT encoder (lower: pre-trained weights are valuable)
+BERT_EPOCHS = 5            # full fine-tuning needs more epochs
 BERT_DROPOUT = 0.3
-BERT_FREEZE_BERT = True   # freeze BERT encoder, only train classifier head (faster)
+BERT_WARMUP_RATIO = 0.1
+BERT_FREEZE_BERT = False   # TRUE transfer learning: unfreeze BERT encoder
 
 
 # ================================================================
@@ -621,17 +624,23 @@ def _train_bert_model(
     train_loader = DataLoader(train_dataset, batch_size=BERT_BATCH_SIZE, shuffle=True)
     val_loader = DataLoader(val_dataset, batch_size=BERT_BATCH_SIZE * 2)
 
-    # Optimizer with differential learning rates
+    # Optimizer with differential learning rates (transfer learning best practice)
+    # BERT backbone gets lower LR to preserve pre-trained linguistic knowledge;
+    # classification head gets higher LR to adapt quickly to the new task.
     optimizer = torch.optim.AdamW([
-        {"params": model.bert.parameters(), "lr": BERT_LR * 0.1},
+        {"params": model.bert.parameters(), "lr": BERT_BACKBONE_LR},
         {"params": model.classifier.parameters(), "lr": BERT_LR},
     ])
     criterion = nn.BCELoss()
 
-    total_steps = len(train_loader) * BERT_EPOCHS
+    total_steps = (len(train_loader) // BERT_GRAD_ACCUM) * BERT_EPOCHS
+    warmup_steps = max(1, int(total_steps * BERT_WARMUP_RATIO))
     scheduler = get_linear_schedule_with_warmup(
-        optimizer, num_warmup_steps=total_steps // 10, num_training_steps=total_steps,
+        optimizer, num_warmup_steps=warmup_steps, num_training_steps=total_steps,
     )
+    print(f"  [BERT] Effective batch={BERT_BATCH_SIZE * BERT_GRAD_ACCUM}  "
+          f"total_steps={total_steps}  warmup={warmup_steps}  "
+          f"backbone_lr={BERT_BACKBONE_LR}  head_lr={BERT_LR}")
 
     train_losses, val_losses = [], []
     train_accs, val_accs = [], []
@@ -641,23 +650,26 @@ def _train_bert_model(
 
     t0 = time.perf_counter()
     for epoch in range(BERT_EPOCHS):
-        # Training
+        # Training with gradient accumulation for stable full-model fine-tuning
         model.train()
         total_loss = 0.0
         correct = 0
         total = 0
-        for batch in train_loader:
+        optimizer.zero_grad()
+        for step, batch in enumerate(train_loader):
             input_ids, attn_mask, token_type_ids, labels = [b.to(DEVICE) for b in batch]
-            optimizer.zero_grad()
             preds = model(input_ids, attn_mask, token_type_ids)
-            loss = criterion(preds, labels)
+            loss = criterion(preds, labels) / BERT_GRAD_ACCUM
             loss.backward()
-            optimizer.step()
-            scheduler.step()
 
-            total_loss += loss.item() * input_ids.size(0)
+            total_loss += loss.item() * BERT_GRAD_ACCUM * input_ids.size(0)
             correct += ((preds > 0.5).float() == labels).sum().item()
             total += input_ids.size(0)
+
+            if (step + 1) % BERT_GRAD_ACCUM == 0 or (step + 1) == len(train_loader):
+                optimizer.step()
+                scheduler.step()
+                optimizer.zero_grad()
 
         avg_train_loss = total_loss / total
         train_acc = correct / total

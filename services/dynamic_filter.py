@@ -214,9 +214,19 @@ def _build_context(prompt: str, history: list[str] | None = None, max_history: i
     return context
 
 
+_MIN_SEMANTIC_LENGTH = 20  # skip ML for ultra-short prompts (sparse TF-IDF vectors)
+
+
 def _sync_analyze(text: str, history: list[str] | None = None) -> dict:
     classifier = _get_classifier()
     if not text or not text.strip():
+        return {"risk_score": 0.0, "flagged": False}
+
+    # Ultra-short prompts produce near-zero TF-IDF vectors that the MLP
+    # has never seen during training — skip semantic analysis for safety.
+    # Static blacklist (L1) and fuzzy matching (L1.5) already cover short
+    # attack fragments; a semantically novel jailbreak needs >20 chars.
+    if len(text.strip()) < _MIN_SEMANTIC_LENGTH:
         return {"risk_score": 0.0, "flagged": False}
 
     context = _build_context(text, history)

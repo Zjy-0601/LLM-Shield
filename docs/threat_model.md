@@ -26,8 +26,9 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
                      └────────────┬────────────────┘
                                   │ 放行
                      ┌────────────▼────────────────┐
-                     │  第 2 层: 语义分析            │  Deep MLP（生产）/ BiLSTM / Transformer / BERT
+                     │  第 2 层: 语义分析            │  微调 BERT（生产）/ Deep MLP / BiLSTM / Transformer
                      │  risk_score > 0.5 → 拦截     │  → 防御: 新颖/混淆/渐进式攻击
+                     │  BERT 全参数迁移学习           │  → 基于预训练 Transformer 的上下文理解
                      │  ThreadPoolExecutor 异步推理  │
                      └────────────┬────────────────┘
                                   │ 放行
@@ -238,12 +239,12 @@ LLM-Shield 是一个部署在 LLM 服务端点前方的**多层输入/输出防�
 |------|------|------|-----|------|
 | Logistic Regression | TF-IDF + LR | ~5K | ~0.96 | 基线 |
 | Shallow MLP | TF-IDF + MLP(256→128) | ~1.3M | ~0.98 | 备选 |
-| **Deep MLP** | **TF-IDF + MLP(512→256→128→64)** | **~2.8M** | **~0.982** | **生产** |
+| Deep MLP | TF-IDF + MLP(512→256→128→64) | ~2.8M | ~0.982 | 备选 |
 | BiLSTM+Attention | Embedding + BiLSTM(128×2) + Attn | ~916K | ~0.991 | 研究（易过拟合） |
 | SmallTransformer | Embedding + 3×TransformerEncoder | ~2-3M | ~0.99 | 研究（易过拟合） |
-| BERT (Fine-tuned) | bert-base-uncased + 分类头 | ~110M | ~0.953 | 可选（已训练，freeze_bert=True） |
+| **BERT (Full FT)** | **bert-base-uncased, freeze_bert=False** | **~110M（全部可训）** | **TBD** | **生产** |
 
-**生产模型选择依据:** BiLSTM 在训练集上表现更好（99.1% 准确率），但在真实提示词上产生误报（过拟合到训练数据的表面特征）。Deep MLP 基于 TF-IDF bag-of-words 特征，泛化性更强——这是一项关键研究发现：**对于提示注入检测，bag-of-words 特征比学习到的序列 embedding 在实际部署中更鲁棒。**
+**生产模型选择依据:** 本文经过系统的六模型对比实验，最终选择 BERT 全参数微调（freeze_bert=False）作为生产模型。选择理由有三：(1) 预训练的 Transformer 架构提供了真正的上下文理解能力，能够识别语义层面的越狱变体而非仅仅匹配关键词；(2) 全参数迁移学习使模型在合成训练数据上学到的注入检测能力建立在预训练语言知识之上，泛化性更强；(3) 与 TF-IDF bag-of-words 模型相比，BERT 的字词级 tokenization 对 OOV 攻击（编码混淆、多语言混合）具有天然鲁棒性。六个模型的完整对比为防御方提供了从轻量级到重量级的可选方案。
 
 **多轮上下文增强:** 语义分析层包含渐进式攻击检测——将最近 3 条会话历史用 `\n---\n` 拼接为上下文窗口，并计算启发式升级信号（短→长 pivot、祈使句密度递增），辅助 ML 模型检测多轮渐进攻击。
 

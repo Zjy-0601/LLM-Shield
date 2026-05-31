@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -8,15 +9,22 @@ from api.routes.chat_router import router as chat_router
 from core.config import settings
 from core.redis_client import get_redis
 from services.dynamic_filter import shutdown_executor
-from services.static_filter import init_blacklist
+from services.static_filter import init_blacklist, reload_blacklist, watch_blacklist
+
+_watch_task: asyncio.Task | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _watch_task
     redis = await get_redis()
     await init_blacklist(redis)
+    # Start background blacklist file watcher (true hot-reload)
+    _watch_task = asyncio.create_task(watch_blacklist(redis, poll_interval=30))
     yield
-    # Cleanup: shut down the semantic analysis thread pool
+    # Cleanup
+    if _watch_task:
+        _watch_task.cancel()
     shutdown_executor()
 
 

@@ -6,7 +6,7 @@ from core.config import settings
 from core.redis_client import get_redis
 from services.audit_logger import log_block, log_pass
 from services.rate_limiter import check_rate_limit
-from services.static_filter import check_prompt
+from services.static_filter import check_prompt, reload_blacklist
 from services.fuzzy_filter import fuzzy_match
 from services.dynamic_filter import analyze_semantics
 from services.output_guard import scan_output
@@ -191,3 +191,16 @@ async def attack_index_endpoint(window_minutes: int = 60):
     """
     window_seconds = min(window_minutes, 1440) * 60  # max 24 hours
     return get_attack_index(window_seconds)
+
+
+@router.post("/reload-blacklist", tags=["admin"])
+async def reload_blacklist_endpoint():
+    """Hot-reload the static blacklist from config/blacklist.json.
+
+    Updates in-memory terms and the Redis set without server restart.
+    A background watcher also checks for file changes every 30 seconds,
+    so manual reload is only needed when immediate application is desired.
+    """
+    redis = await get_redis()
+    result = await reload_blacklist(redis)
+    return result
