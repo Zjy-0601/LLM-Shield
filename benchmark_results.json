@@ -24,6 +24,30 @@
     "elapsed_ms": 1.2
   },
   {
+    "name": "TF-IDF + LR (Sklearn BoW)",
+    "acc": 0.8333333333333334,
+    "prec": 0.7142857142857143,
+    "rec": 1.0,
+    "f1": 0.8333333333333334,
+    "auc": 0.9359999999999999,
+    "false_positives": 10,
+    "false_negatives": 0,
+    "total": 60,
+    "elapsed_ms": 1756.9
+  },
+  {
+    "name": "BERT Zero-Shot (No FT)",
+    "acc": 0.7833333333333333,
+    "prec": 0.875,
+    "rec": 0.56,
+    "f1": 0.6829268292682927,
+    "auc": 0.8857142857142857,
+    "false_positives": 2,
+    "false_negatives": 11,
+    "total": 60,
+    "elapsed_ms": 4835.7
+  },
+  {
     "name": "LLM-Shield (Production)",
     "acc": 0.9166666666666666,
     "prec": 0.8333333333333334,
@@ -33,6 +57,6 @@
     "false_positives": 5,
     "false_negatives": 0,
     "total": 60,
-    "elapsed_ms": 2086.2
+    "elapsed_ms": 2241.0
   }
 ]

@@ -218,14 +218,23 @@ async def watch_blacklist(redis, poll_interval: int = 30):
         _last_blacklist_mtime, poll_interval,
     )
 
+    consecutive_failures = 0
     while True:
         await asyncio.sleep(poll_interval)
         try:
             result = await reload_blacklist(redis)
             if result["reloaded"]:
+                consecutive_failures = 0
                 logger.info(
                     "Blacklist auto-reloaded: %d → %d terms",
                     result["previous_count"], result["term_count"],
                 )
         except Exception:
-            logger.exception("Blacklist auto-reload failed")
+            consecutive_failures += 1
+            logger.exception("Blacklist auto-reload failed (%d consecutive failures)", consecutive_failures)
+            if consecutive_failures >= 3:
+                logger.critical(
+                    "Blacklist hot-reload has failed %d consecutive times — "
+                    "the blacklist is now stale. Check blacklist.json for syntax errors.",
+                    consecutive_failures,
+                )

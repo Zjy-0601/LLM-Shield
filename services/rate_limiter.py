@@ -11,10 +11,13 @@ fallback to EVAL). fakeredis pipelines are already atomic, so the script is
 used uniformly for both backends.
 """
 
+import logging
 import time
 import uuid
 
 from core.config import settings
+
+logger = logging.getLogger(__name__)
 
 SESSION_KEY = "llm_shield:ratelimit:session:"
 BUCKET_KEY = "llm_shield:ratelimit:bucket:"
@@ -91,12 +94,15 @@ async def _check_ip_bucket(redis, client_ip: str, now: float) -> dict:
             "reset_in": float(reset_in),
         }
     except Exception:
-        # Lua script load may fail on first run with some Redis setups;
-        # fall back to a safe rejection rather than silently passing.
+        # Lua script load may fail transiently (e.g., Redis restart).
+        # Fail-open: a rate limiter is a congestion-control mechanism, not a
+        # security boundary — L1/L1.5/L2 still provide layered protection.
+        # Log the error so operators can investigate.
+        logger.exception("Token-bucket check failed for %s — failing open", client_ip)
         return {
-            "allowed": False,
-            "remaining": 0,
-            "reset_in": 60.0,
+            "allowed": True,
+            "remaining": BUCKET_CAPACITY,
+            "reset_in": 1.0,
         }
 
 

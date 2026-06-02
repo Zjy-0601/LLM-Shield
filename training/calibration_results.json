@@ -1,0 +1,111 @@
+{
+  "ece": 0.002423,
+  "ece_15bins": 0.002423,
+  "mce": 0.82707,
+  "binned_stats": [
+    {
+      "bin_center": 0.05,
+      "bin_start": 0.0,
+      "bin_end": 0.1,
+      "count": 861,
+      "accuracy": 0.001161,
+      "confidence": 0.001577,
+      "gap": 0.000416
+    },
+    {
+      "bin_center": 0.15000000000000002,
+      "bin_start": 0.1,
+      "bin_end": 0.2,
+      "count": 1,
+      "accuracy": 1.0,
+      "confidence": 0.17293,
+      "gap": 0.82707
+    },
+    {
+      "bin_center": 0.25,
+      "bin_start": 0.2,
+      "bin_end": 0.30000000000000004,
+      "count": 1,
+      "accuracy": 1.0,
+      "confidence": 0.258212,
+      "gap": 0.741788
+    },
+    {
+      "bin_center": 0.35000000000000003,
+      "bin_start": 0.30000000000000004,
+      "bin_end": 0.4,
+      "count": 0,
+      "accuracy": null,
+      "confidence": null,
+      "gap": null
+    },
+    {
+      "bin_center": 0.45,
+      "bin_start": 0.4,
+      "bin_end": 0.5,
+      "count": 0,
+      "accuracy": null,
+      "confidence": null,
+      "gap": null
+    },
+    {
+      "bin_center": 0.55,
+      "bin_start": 0.5,
+      "bin_end": 0.6000000000000001,
+      "count": 0,
+      "accuracy": null,
+      "confidence": null,
+      "gap": null
+    },
+    {
+      "bin_center": 0.6500000000000001,
+      "bin_start": 0.6000000000000001,
+      "bin_end": 0.7000000000000001,
+      "count": 1,
+      "accuracy": 1.0,
+      "confidence": 0.671364,
+      "gap": 0.328636
+    },
+    {
+      "bin_center": 0.75,
+      "bin_start": 0.7000000000000001,
+      "bin_end": 0.8,
+      "count": 0,
+      "accuracy": null,
+      "confidence": null,
+      "gap": null
+    },
+    {
+      "bin_center": 0.8500000000000001,
+      "bin_start": 0.8,
+      "bin_end": 0.9,
+      "count": 1,
+      "accuracy": 1.0,
+      "confidence": 0.889307,
+      "gap": 0.110693
+    },
+    {
+      "bin_center": 0.95,
+      "bin_start": 0.9,
+      "bin_end": 1.0,
+      "count": 1071,
+      "accuracy": 1.0,
+      "confidence": 0.997768,
+      "gap": 0.002232
+    }
+  ],
+  "confidence_stats": {
+    "mean_confidence_attack": 0.994986,
+    "mean_confidence_benign": 0.001526,
+    "median_confidence_attack": 0.99805,
+    "median_confidence_benign": 0.001266,
+    "min_attack_score": 0.003932,
+    "max_benign_score": 0.051213,
+    "separation_margin": -0.04728059284389019,
+    "attack_count": 1076,
+    "benign_count": 887
+  },
+  "total_samples": 1963,
+  "elapsed_ms": 77589.4,
+  "calibration_grade": "Excellent (ECE < 0.01)"
+}

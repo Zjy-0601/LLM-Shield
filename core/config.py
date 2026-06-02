@@ -12,7 +12,10 @@ class Settings:
     # ── App ──
     APP_NAME: str = "LLM-Shield"
     VERSION: str = "0.1.0"
-    CORS_ORIGINS: List[str] = ["*"]
+    CORS_ORIGINS: List[str] = os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000",
+    ).split(",")
 
     # ── Redis ──
     REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")

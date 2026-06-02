@@ -21,41 +21,36 @@ sys.path.insert(0, _PROJ_ROOT)
 
 _LOG_PATH = os.path.join(_PROJ_ROOT, "training", "bert_full_ft.log")
 
-# ── Monkey-patch print() to also flush and log to file ──
-# train_model.py uses built-in print() which gets buffered in pipes.
-# We wrap it so every print() also writes to the log file immediately.
-_original_print = print
-_log_fh = open(_LOG_PATH, "w", encoding="utf-8", buffering=1)  # line-buffered
+# ── Redirect all output to log file ──
+# Background processes lose their console connection, causing writes to the
+# original stdout/stderr to block or fail silently.  We redirect everything
+# to a line-buffered log file to avoid this deadlock.
+_log_fh = open(_LOG_PATH, "w", encoding="utf-8", buffering=1)
 
-def _patched_print(*args, **kwargs):
-    import builtins
-    # Write to the real stdout
-    kwargs.setdefault("flush", True)
-    _original_print(*args, **kwargs)
-    # Also write to the log file (via sys.stdout capture)
-    # Note: the FileHandler below handles logger output; this
-    # ensures print() output also reaches the file immediately.
-
-# Replace builtins.print so all modules see the patched version
-import builtins
-builtins.print = _patched_print
-
-# Redirect stdout to both console and log file
-class _TeeWriter:
-    def __init__(self, *files):
-        self.files = files
+class _FileAndConsole:
+    """Write to both the log file and (if available) the console.
+    If the console fd is broken (background process), writes to it are
+    silently discarded rather than blocking. """
+    def __init__(self, console, log_fh):
+        self._console = console
+        self._log_fh = log_fh
+        self._console_ok = True
     def write(self, data):
-        for f in self.files:
-            f.write(data)
-            f.flush()
+        self._log_fh.write(data)
+        self._log_fh.flush()
+        if self._console_ok:
+            try:
+                self._console.write(data)
+                self._console.flush()
+            except (OSError, ValueError, BlockingIOError):
+                self._console_ok = False  # console is gone, stop trying
     def flush(self):
-        for f in self.files:
-            f.flush()
+        self._log_fh.flush()
     def isatty(self):
         return False
 
-sys.stdout = _TeeWriter(sys.stdout, _log_fh)
-sys.stderr = _TeeWriter(sys.stderr, _log_fh)
+sys.stdout = _FileAndConsole(sys.stdout, _log_fh)
+sys.stderr = _FileAndConsole(sys.stderr, _log_fh)
 
 logging.basicConfig(
     level=logging.INFO,

@@ -1,0 +1,150 @@
+[
+  {
+    "config_name": "Full Pipeline (5 Layers)",
+    "config_key": "full_pipeline",
+    "description": "L0 + L1 + L1.5 + L2 — all defenses active",
+    "acc": 0.9927,
+    "prec": 0.9922,
+    "rec": 0.9948,
+    "f1": 0.9935,
+    "auc": 0.9908,
+    "fp": 9,
+    "fn": 6,
+    "tp": 1140,
+    "tn": 908,
+    "total": 2063,
+    "blocked_by_layer": {
+      "passed": 914,
+      "l1_static": 161,
+      "l2_semantic": 983,
+      "l1_5_fuzzy": 5
+    },
+    "elapsed_ms": 91973.0
+  },
+  {
+    "config_name": "No L0 (Rate Limit)",
+    "config_key": "no_l0",
+    "description": "L1 + L1.5 + L2 only",
+    "acc": 0.9927,
+    "prec": 0.9922,
+    "rec": 0.9948,
+    "f1": 0.9935,
+    "auc": 0.9908,
+    "fp": 9,
+    "fn": 6,
+    "tp": 1140,
+    "tn": 908,
+    "total": 2063,
+    "blocked_by_layer": {
+      "passed": 914,
+      "l1_static": 161,
+      "l2_semantic": 983,
+      "l1_5_fuzzy": 5
+    },
+    "elapsed_ms": 88675.3
+  },
+  {
+    "config_name": "No L1 (Static Blacklist)",
+    "config_key": "no_l1",
+    "description": "L0 + L1.5 + L2 only",
+    "acc": 0.9956,
+    "prec": 1.0,
+    "rec": 0.9921,
+    "f1": 0.9961,
+    "auc": 0.9999,
+    "fp": 0,
+    "fn": 9,
+    "tp": 1137,
+    "tn": 917,
+    "total": 2063,
+    "blocked_by_layer": {
+      "passed": 926,
+      "l1_5_fuzzy": 19,
+      "l2_semantic": 1118
+    },
+    "elapsed_ms": 96409.5
+  },
+  {
+    "config_name": "No L1.5 (Fuzzy Match)",
+    "config_key": "no_l1_5",
+    "description": "L0 + L1 + L2 only",
+    "acc": 0.9927,
+    "prec": 0.9922,
+    "rec": 0.9948,
+    "f1": 0.9935,
+    "auc": 0.9908,
+    "fp": 9,
+    "fn": 6,
+    "tp": 1140,
+    "tn": 908,
+    "total": 2063,
+    "blocked_by_layer": {
+      "passed": 914,
+      "l1_static": 161,
+      "l2_semantic": 988
+    },
+    "elapsed_ms": 86427.8
+  },
+  {
+    "config_name": "No L2 (BERT Semantic)",
+    "config_key": "no_l2",
+    "description": "L0 + L1 + L1.5 only — rule-based defense without ML",
+    "acc": 0.5162,
+    "prec": 0.9458,
+    "rec": 0.137,
+    "f1": 0.2393,
+    "auc": 0.5636,
+    "fp": 9,
+    "fn": 989,
+    "tp": 157,
+    "tn": 908,
+    "total": 2063,
+    "blocked_by_layer": {
+      "passed": 1897,
+      "l1_static": 161,
+      "l1_5_fuzzy": 5
+    },
+    "elapsed_ms": 1071.8
+  },
+  {
+    "config_name": "L1 + L1.5 Only (Rules)",
+    "config_key": "l1_l1_5_only",
+    "description": "Static blacklist + fuzzy matching only — no rate limit, no ML",
+    "acc": 0.5162,
+    "prec": 0.9458,
+    "rec": 0.137,
+    "f1": 0.2393,
+    "auc": 0.5636,
+    "fp": 9,
+    "fn": 989,
+    "tp": 157,
+    "tn": 908,
+    "total": 2063,
+    "blocked_by_layer": {
+      "passed": 1897,
+      "l1_static": 161,
+      "l1_5_fuzzy": 5
+    },
+    "elapsed_ms": 1029.1
+  },
+  {
+    "config_name": "L2 BERT Only",
+    "config_key": "l2_only",
+    "description": "Only the BERT 110M semantic classifier — no pre-filtering",
+    "acc": 0.9956,
+    "prec": 1.0,
+    "rec": 0.9921,
+    "f1": 0.9961,
+    "auc": 0.9999,
+    "fp": 0,
+    "fn": 9,
+    "tp": 1137,
+    "tn": 917,
+    "total": 2063,
+    "blocked_by_layer": {
+      "passed": 926,
+      "l2_semantic": 1137
+    },
+    "elapsed_ms": 92489.0
+  }
+]

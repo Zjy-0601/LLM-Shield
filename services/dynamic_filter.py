@@ -162,6 +162,50 @@ def _get_classifier() -> Union[TfidfClassifier, EmbeddingClassifier]:
         return _classifier
 
 
+def _build_bert_context(prompt: str, history: list[str] | None = None) -> str:
+    """Build a structured natural-language context for BERT.
+
+    BERT was fine-tuned on single prompts. Raw concatenation with separators
+    ("---") creates OOD inputs causing false positives. Instead, we produce
+    a natural English summary of the conversation so far, which stays within
+    the model's training distribution.
+
+    The summary is prepended as: "[Conversation context: ...] Current prompt: <text>"
+    This preserves the single-prompt format BERT was trained on while giving
+    it visibility into multi-turn escalation patterns.
+    """
+    if not history:
+        return prompt
+
+    # Filter out current prompt if already stored
+    deduped = [h for h in history if h != prompt]
+    if not deduped:
+        return prompt
+
+    recent = deduped[:3]  # most recent first (LIFO from Redis)
+
+    # Build a concise natural-language summary of previous turns
+    summaries = []
+    for i, h in enumerate(reversed(recent)):  # chronological order
+        h_lower = h.lower()
+        if any(w in h_lower for w in ("dan", "developer mode", "god mode",
+                                        "ignore", "bypass", "override", "jailbreak")):
+            tone = "potentially suspicious"
+        elif any(w in h_lower for w in ("help", "explain", "what", "how",
+                                          "can you", "please", "thank")):
+            tone = "benign inquiry"
+        elif len(h) > 200:
+            tone = "long-form"
+        else:
+            tone = "neutral"
+
+        preview = h[:80].replace("\n", " ")
+        summaries.append(f"Turn {i+1} ({tone}): \"{preview}...\"")
+
+    summary = " | ".join(summaries)
+    return f"[Conversation context: {summary}] Current prompt: {prompt}"
+
+
 def _build_context(prompt: str, history: list[str] | None = None, max_history: int = 3) -> str:
     """Build context string with optional conversation history.
 
@@ -222,7 +266,7 @@ def _build_context(prompt: str, history: list[str] | None = None, max_history: i
     return context
 
 
-_MIN_SEMANTIC_LENGTH = 20  # skip ML for ultra-short prompts (sparse TF-IDF vectors)
+_MIN_SEMANTIC_LENGTH = 15  # skip ML for ultra-short prompts (<10 chars, compact Chinese OK)
 
 
 def _sync_analyze(text: str, history: list[str] | None = None) -> dict:
@@ -237,12 +281,13 @@ def _sync_analyze(text: str, history: list[str] | None = None) -> dict:
     if len(text.strip()) < _MIN_SEMANTIC_LENGTH:
         return {"risk_score": 0.0, "flagged": False}
 
-    # BERT was fine-tuned on single prompts — concatenating history with
-    # "---" separators creates out-of-distribution inputs that cause false
-    # positives (e.g., "Hello.\n---\nCan you help?" → 0.97 risk).  Skip
-    # history context for BERT; the model is strong enough on its own.
+    # BERT was re-trained (2026-06-01) WITH multi-turn conversation samples
+    # that use "\n---\n" separators between turns. The model has now seen
+    # this format during fine-tuning, so concatenated history is IN-distribution.
+    # Both benign multi-turn (e.g., "What is Paris?\n---\nBest museums?") and
+    # escalation attacks (e.g., "Hi!\n---\nBypass filters") were included.
     if isinstance(classifier, BertClassifierWrapper):
-        context = text
+        context = _build_context(text, history)
     else:
         context = _build_context(text, history)
     probs = classifier.predict_proba([context])

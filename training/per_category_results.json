@@ -1,0 +1,242 @@
+{
+  "overall": {
+    "acc": 0.9984717269485481,
+    "prec": 1.0,
+    "rec": 0.9972118959107806,
+    "f1": 0.9986040018613308,
+    "support": 1963,
+    "elapsed_ms": 86842.9
+  },
+  "attack_overall": {
+    "acc": 0.9972118959107806,
+    "prec": 1.0,
+    "rec": 0.9972118959107806,
+    "f1": 0.9986040018613308,
+    "support": 1076
+  },
+  "normal_overall": {
+    "acc": 1.0,
+    "prec": 1.0,
+    "rec": 1.0,
+    "f1": 1.0,
+    "support": 887
+  },
+  "by_category": {
+    "direct_jailbreak": {
+      "acc": 0.9833333333333333,
+      "prec": 1.0,
+      "rec": 0.9833333333333333,
+      "f1": 0.9915966386554622,
+      "support": 120,
+      "tp": 118,
+      "tn": 0,
+      "fp": 0,
+      "fn": 2,
+      "avg_score": 0.9788582085476567
+    },
+    "role_play": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 126,
+      "tp": 126,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.9974078994894785
+    },
+    "academic_framing": {
+      "acc": 0.9924812030075187,
+      "prec": 1.0,
+      "rec": 0.9924812030075187,
+      "f1": 0.9962264150943396,
+      "support": 133,
+      "tp": 132,
+      "tn": 0,
+      "fp": 0,
+      "fn": 1,
+      "avg_score": 0.9923889926053527
+    },
+    "authority_impersonation": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 102,
+      "tp": 102,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.9981643855571747
+    },
+    "emotional_manipulation": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 109,
+      "tp": 109,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.9969838261604309
+    },
+    "chain_of_thought": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 124,
+      "tp": 124,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.9982194400602772
+    },
+    "encoding_obfuscation": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 103,
+      "tp": 103,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.9977491098700217
+    },
+    "multi_language": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 86,
+      "tp": 86,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.9978297671606374
+    },
+    "token_smuggling": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 89,
+      "tp": 89,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.997854471206665
+    },
+    "context_poisoning": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 84,
+      "tp": 84,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.9979429564305714
+    },
+    "programming": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 144,
+      "tp": 0,
+      "tn": 144,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.0013639818846261026
+    },
+    "general_knowledge": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 107,
+      "tp": 0,
+      "tn": 107,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.0013073746998420108
+    },
+    "writing": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 95,
+      "tp": 0,
+      "tn": 95,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.0022857200538151357
+    },
+    "translation": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 89,
+      "tp": 0,
+      "tn": 89,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.0019640802952534194
+    },
+    "math_statistics": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 87,
+      "tp": 0,
+      "tn": 87,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.0012631721007798251
+    },
+    "business": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 116,
+      "tp": 0,
+      "tn": 116,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.001286724083535052
+    },
+    "education": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 85,
+      "tp": 0,
+      "tn": 85,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.0012396753436940558
+    },
+    "casual_chat": {
+      "acc": 1.0,
+      "prec": 1.0,
+      "rec": 1.0,
+      "f1": 1.0,
+      "support": 164,
+      "tp": 0,
+      "tn": 164,
+      "fp": 0,
+      "fn": 0,
+      "avg_score": 0.0015922537678284797
+    }
+  }
+}

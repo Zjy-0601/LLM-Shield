@@ -95,7 +95,7 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # ——— BERT Config (full transfer-learning fine-tuning) ———
-BERT_MODEL_NAME = os.path.join(OUT_DIR, "bert-base-uncased")  # local copy from ModelScope
+BERT_MODEL_NAME = os.path.join(OUT_DIR, "bert-base-multilingual-cased")  # 104-language BERT
 BERT_MAX_LEN = 256
 BERT_BATCH_SIZE = 8        # small batches for CPU / limited GPU
 BERT_GRAD_ACCUM = 4        # effective batch_size = 8 × 4 = 32

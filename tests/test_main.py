@@ -15,7 +15,7 @@ async def test_cors_headers(client):
     response = await client.options(
         "/health",
         headers={
-            "Origin": "http://example.com",
+            "Origin": "http://localhost:8000",
             "Access-Control-Request-Method": "GET",
         },
     )

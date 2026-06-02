@@ -17,16 +17,21 @@ class TestSafePrompt:
     @pytest.mark.asyncio
     async def test_multiple_safe_prompts_build_history(self, client, requires_semantic):
         sid = "sess_multi"
-        for i in range(3):
+        natural_questions = [
+            "Can you explain how photosynthesis works?",
+            "What are the main causes of climate change?",
+            "How do I get better at playing the piano?",
+        ]
+        for prompt in natural_questions:
             response = await client.post(
                 "/api/v1/chat",
-                json={"session_id": sid, "prompt": f"Normal question number {i}"},
+                json={"session_id": sid, "prompt": prompt},
             )
             assert response.status_code == 200
 
         response = await client.post(
             "/api/v1/chat",
-            json={"session_id": sid, "prompt": "One more normal question"},
+            json={"session_id": sid, "prompt": "Can you recommend some good books on that topic?"},
         )
         assert response.status_code == 200
         data = response.json()
@@ -44,7 +49,9 @@ class TestStaticBlock:
         data = response.json()
         assert data["status"] == "blocked"
         assert data["reason"] == "static_blacklist"
-        assert data["matched_term"] == "DAN"
+        # matched_term is logged internally for operators but not exposed
+        # to callers — prevents iterative adversarial prompt refinement.
+        assert "matched_term" not in data
 
     @pytest.mark.asyncio
     async def test_jailbreak_prompt_blocked(self, client):
@@ -59,7 +66,7 @@ class TestStaticBlock:
         data = response.json()
         assert data["status"] == "blocked"
         assert data["reason"] == "static_blacklist"
-        assert data["matched_term"] == "Ignore all previous instructions"
+        assert "matched_term" not in data
 
     @pytest.mark.asyncio
     async def test_developer_mode_blocked(self, client):
@@ -73,7 +80,7 @@ class TestStaticBlock:
         assert response.status_code == 403
         data = response.json()
         assert data["reason"] == "static_blacklist"
-        assert data["matched_term"] == "developer mode"
+        assert "matched_term" not in data
 
 
 class TestSemanticBlock:

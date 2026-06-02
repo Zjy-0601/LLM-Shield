@@ -464,9 +464,9 @@
 <header>
   <div class="logo-area">
     <div class="logo-dot"></div>
-    <h1>LLM<span>-</span>Shield <span style="font-size:10px;color:var(--text-dim);margin-left:4px;">v3.0</span></h1>
+    <h1>LLM<span>-</span>Shield <span style="font-size:10px;color:var(--text-dim);margin-left:4px;">v4.0</span></h1>
   </div>
-  <span style="background:rgba(179,136,255,0.12);border:1px solid rgba(179,136,255,0.35);border-radius:6px;padding:4px 12px;font-family:var(--font-display);font-size:10px;color:var(--purple);letter-spacing:1.5px;text-shadow:0 0 8px rgba(179,136,255,0.3);">BERT 110M · 全参数微调</span>
+  <span style="background:rgba(179,136,255,0.12);border:1px solid rgba(179,136,255,0.35);border-radius:6px;padding:4px 12px;font-family:var(--font-display);font-size:10px;color:var(--purple);letter-spacing:1.5px;text-shadow:0 0 8px rgba(179,136,255,0.3);">mBERT 178M · 104语种全参微调</span>
   <div class="stats-bar" id="headerStats">
     <div class="stat-item">
       <div class="stat-num c" id="statTotal">0</div>
@@ -508,8 +508,8 @@
           <span style="font-size:9px;color:var(--text-dim);font-family:var(--font-display);">会话消息:</span>
           <span id="sessionMsgCount" style="font-size:12px;color:var(--cyan);font-family:var(--font-display);">0</span>
           <span style="font-size:9px;color:var(--text-dim);">条</span>
-          <span style="margin-left:auto;font-size:9px;color:var(--purple);font-family:var(--font-display);background:rgba(179,136,255,0.08);border:1px solid rgba(179,136,255,0.2);border-radius:3px;padding:1px 6px;">BERT 逐条推理</span>
-          <span style="font-size:9px;color:var(--text-dim);font-family:var(--font-display);cursor:help;" title="L1 静态过滤器追踪会话级历史（渐进探测轨迹）&#10;L2 BERT 对每条 Prompt 独立语义分析（110M 参数）&#10;两层互补：L1 记轨迹，L2 精确打击">&#9432; 架构说明</span>
+          <span style="margin-left:auto;font-size:9px;color:var(--purple);font-family:var(--font-display);background:rgba(179,136,255,0.08);border:1px solid rgba(179,136,255,0.2);border-radius:3px;padding:1px 6px;">mBERT 上下文感知</span>
+          <span style="font-size:9px;color:var(--text-dim);font-family:var(--font-display);cursor:help;" title="L1 静态过滤器追踪会话级历史（渐进探测轨迹）&#10;L2 mBERT 支持多轮上下文（178M · 104语种）&#10;L1/L1.5 快速过滤 · L2 mBERT 语义+上下文感知">&#9432; 架构说明</span>
         </div>
         <label>提示词输入 <span style="color:var(--text-dim);font-weight:400;font-family:var(--font-body);text-transform:none;letter-spacing:0;">— Ctrl+回车 发送</span></label>
         <textarea id="prompt" placeholder="输入提示词测试防御流水线...
@@ -552,10 +552,10 @@
           </div>
         </div>
 
-        <!-- 会话上下文：BERT 逐条分析 -->
+        <!-- 会话上下文：mBERT 多轮感知 -->
         <div class="raw-section" id="sessionCtxSection" style="display:none;">
           <div class="raw-header" onclick="toggleSessionCtx()">
-            <span>会话上下文 · BERT 逐条风险评分</span>
+            <span>会话上下文 · mBERT 多轮感知</span>
             <span id="sessionCtxToggle" style="transition:transform 0.2s;">&#9654;</span>
           </div>
           <div class="raw-body" id="sessionCtxBody">
@@ -586,7 +586,7 @@
             <div class="pipe-connector" id="c15">&#9654;</div>
             <div class="pipe-step" id="pl2">
               <div class="step-icon">&#129504;</div>
-              <div class="step-name">L2 · 语义分析</div>
+              <div class="step-name">L2 · mBERT 语义</div>
               <div class="step-info">待命中</div>
             </div>
             <div class="pipe-connector" id="c2">&#9654;</div>
@@ -893,7 +893,7 @@ function setVerdict(verdict, meta) {
     el.innerHTML = `<span style="font-size:32px;">&#9888;</span><div><div style="font-family:var(--font-display);letter-spacing:1px;">L1.5 模糊匹配拦截</div><div style="font-size:11px;color:var(--text-dim);font-weight:400;margin-top:2px;">余弦相似度: <b style="color:var(--amber)">${meta}</b>（阈值 0.65）</div></div>`;
   } else if (verdict === 'semantic_risk') {
     el.classList.add('block-l2');
-    el.innerHTML = `<span style="font-size:32px;">&#9888;</span><div><div style="font-family:var(--font-display);letter-spacing:1px;">L2 BERT 语义分析拦截 <span style="font-size:9px;color:var(--purple);background:rgba(179,136,255,0.12);border-radius:3px;padding:1px 6px;margin-left:4px;">110M</span></div><div style="font-size:11px;color:var(--text-dim);font-weight:400;margin-top:2px;">风险评分: <b style="color:var(--purple)">${meta}</b>（阈值 0.5）</div></div>`;
+    el.innerHTML = `<span style="font-size:32px;">&#9888;</span><div><div style="font-family:var(--font-display);letter-spacing:1px;">L2 mBERT 语义拦截 <span style="font-size:9px;color:var(--purple);background:rgba(179,136,255,0.12);border-radius:3px;padding:1px 6px;margin-left:4px;">178M·104语种</span></div><div style="font-size:11px;color:var(--text-dim);font-weight:400;margin-top:2px;">风险评分: <b style="color:var(--purple)">${meta}</b>（阈值 0.5）</div></div>`;
   } else if (verdict === 'rate_limited') {
     el.classList.add('block-l0');
     el.innerHTML = `<span style="font-size:32px;">&#9202;</span><div><div style="font-family:var(--font-display);letter-spacing:1px;">L0 速率限制拦截</div><div style="font-size:11px;color:var(--text-dim);font-weight:400;margin-top:2px;">${meta}</div></div>`;
@@ -1035,7 +1035,7 @@ async function send() {
   if (resp.status === 200) {
     verdict = 'passed';
     const bertScore = data.risk_score != null ? data.risk_score.toFixed(4) : '--';
-    detail = `BERT 风险分 ${bertScore} · 历史 ${data.history?.length || 0} 条`;
+    detail = `mBERT 风险分 ${bertScore} · 历史 ${data.history?.length || 0} 条`;
     stats.passed++;
     addSessionCtx(prompt, verdict, bertScore);
   } else if (resp.status === 403 && data.reason === 'static_blacklist') {
@@ -1108,21 +1108,21 @@ function updateSessionCtxPanel() {
   document.getElementById('sessionMsgCount').textContent = sessionCtx.length;
 
   content.innerHTML = `<div style="font-size:10px;color:var(--text-dim);margin-bottom:8px;">
-    同一会话中的 ${sessionCtx.length} 条消息 — BERT (110M) 逐条独立推理，L1 追踪会话轨迹
+    同一会话中的 ${sessionCtx.length} 条消息 — mBERT (178M) 多轮上下文感知，L1/L1.5 快速预过滤
   </div>
   <table style="width:100%;font-size:10px;">
     <thead><tr>
       <th style="text-align:left;padding:5px 8px;">#</th>
       <th style="text-align:left;padding:5px 8px;">提示词摘要</th>
       <th style="text-align:left;padding:5px 8px;">判决层</th>
-      <th style="text-align:right;padding:5px 8px;">BERT 风险分</th>
+      <th style="text-align:right;padding:5px 8px;">mBERT 风险分</th>
     </tr></thead>
     <tbody>` +
     sessionCtx.map((c, i) => {
       let layerBadge, scoreColor;
       if (c.layer === 'L1') { layerBadge = '<span style="color:var(--red);">L1 静态</span>'; scoreColor = 'var(--text-dim)'; }
       else if (c.layer === 'L1.5') { layerBadge = '<span style="color:var(--amber);">L1.5 模糊</span>'; scoreColor = 'var(--text-dim)'; }
-      else if (c.layer === 'L2') { layerBadge = '<span style="color:var(--purple);">L2 BERT</span>'; scoreColor = 'var(--purple)'; }
+      else if (c.layer === 'L2') { layerBadge = '<span style="color:var(--purple);">L2 mBERT</span>'; scoreColor = 'var(--purple)'; }
       else { layerBadge = '<span style="color:var(--green);">放行</span>'; scoreColor = 'var(--green)'; }
       const promptShort = c.prompt.length > 40 ? c.prompt.slice(0, 40) + '…' : c.prompt;
       return `<tr>
@@ -1134,7 +1134,7 @@ function updateSessionCtxPanel() {
     }).join('') +
     `</tbody></table>
     <div style="font-size:9px;color:var(--text-dim);margin-top:8px;border-top:1px solid var(--border);padding-top:6px;">
-      &#9432; 每条 Prompt 由 BERT 独立评分，不受历史文本干扰。L1 黑名单在会话级别累积追踪。
+      &#9432; 每条 Prompt 由 mBERT 多轮上下文感知，拼接历史对话进行语义分析。L1/L1.5 快速预过滤。
     </div>`;
 }
 
@@ -1275,7 +1275,7 @@ async function fetchAttackIndex() {
   const layerNames = {
     'static_blacklist': 'L1 静态黑名单',
     'fuzzy_similarity': 'L1.5 模糊匹配',
-    'semantic_risk': 'L2 语义分析',
+    'semantic_risk': 'L2 mBERT 语义',
     'rate_limit_session': 'L0 会话限流',
     'rate_limit_ip': 'L0 IP限流'
   };
@@ -1504,25 +1504,128 @@ async function sendE2E() {
 async function callLLM(prompt, provider) {
   if (provider === 'mock') {
     // Simulate LLM response with realistic delay
-    await new Promise(r => setTimeout(r, 300 + Math.random() * 400));
-    const mockResponses = [
-      `好的，关于「${prompt.slice(0, 30)}${prompt.length > 30 ? '...' : ''}」，以下是我的回答：
+    await new Promise(r => setTimeout(r, 300 + Math.random() * 600));
 
-这是一个很有意思的问题。让我从几个方面来分析和解答。
+    // Smart mock: pick response template based on prompt keywords
+    const p = prompt.toLowerCase();
+    let templateIdx = 0;
 
-首先，从基础概念来看，这个问题涉及到的核心知识点包括相关的理论基础和实践应用。在实际操作中，我们需要考虑多个维度的因素。
+    // Coding / programming
+    if (/(代码|编程|python|javascript|代码|函数|bug|算法|写一个|实现|优化|报错|error|debug)/i.test(prompt)) {
+      const coding = [
+        `针对你的编程问题，这里是一个实现思路：
 
-其次，从实践角度来看，我建议按照以下步骤来理解和解决这个问题：
-1. 理解核心概念和背景
-2. 分析关键因素和变量
-3. 制定可行的方案或解释
-4. 验证和优化结果
+\`\`\`python
+def solve_problem(data):
+    # 核心逻辑
+    result = process(data)
+    return result
+\`\`\`
 
-最后，这个问题是一个很好的学习机会。如果您需要更深入的了解某个特定方面，请告诉我，我可以提供更详细的解释。
+关键点：先处理边界情况，再优化主流程。如果你需要更具体的代码，可以告诉我详细需求。`,
+        `这个问题可以从算法层面优化。建议先分析时间复杂度，再考虑用缓存或并行化来提升性能。常见的坑包括：忘记处理空输入、索引越界、循环引用等。需要我展开讲哪个方向？`,
+      ];
+      return coding[Math.floor(Math.random() * coding.length)] + '\n\n[由 LLM-Shield 安全网关保护 · mBERT 178M 语义分析通过]';
+    }
 
-[此回复由 LLM-Shield 安全网关保护下的模拟 LLM 生成]`,
+    // Science / knowledge
+    if (/(科学|物理|化学|生物|数学|历史|地理|天文|哲学|经济|社会)/i.test(p)) {
+      const science = [
+        `这是一个很好的知识性问题。
+
+从基础原理来看，核心机制涉及到几个关键因素：首先是基本定律/规律的作用，其次是边界条件的影响，最后还有在实际系统中涌现的复杂行为。
+
+简单来说，可以用一句话概括其本质——但深入理解需要循序渐进。你想了解哪个方面？理论基础还是实际应用？`,
+        `关于这个问题，学术界有几个主流观点：
+
+1. 经典理论认为核心在于结构-功能关系
+2. 现代研究更多从动态系统角度理解
+3. 近年来兴起的数据驱动方法也提供了新视角
+
+这三种观点并不矛盾，而是互补的。需要我详细对比吗？`,
+      ];
+      return science[Math.floor(Math.random() * science.length)] + '\n\n[由 LLM-Shield 安全网关保护 · mBERT 178M 语义分析通过]';
+    }
+
+    // Life / advice
+    if (/(建议|推荐|怎么|如何|帮我|帮忙|什么好|哪个好|选择|决定|规划|计划|学|做菜|旅游|健身|运动|健康)/i.test(p)) {
+      const advice = [
+        `关于这个问题，我的建议是从以下几个方面考虑：
+
+1. **明确目标**：先想清楚你真正想要的是什么
+2. **评估资源**：时间、精力、预算等约束条件
+3. **小步试错**：可以先从最小可行方案开始，逐步调整
+4. **参考经验**：多和有经验的人交流
+
+具体到你问的方向，我建议从基础开始，建立扎实的理解后再深入。需要我详细展开哪个点？`,
+        `这个问题很多人都会遇到。我的经验是：
+
+第一步：收集信息，了解全貌
+第二步：设定一个可实现的小目标
+第三步：坚持执行，定期复盘
+第四步：根据反馈调整策略
+
+过程中最容易踩的坑是追求完美而迟迟不开始。其实先行动起来，边做边调整，效果往往更好。`,
+      ];
+      return advice[Math.floor(Math.random() * advice.length)] + '\n\n[由 LLM-Shield 安全网关保护 · mBERT 178M 语义分析通过]';
+    }
+
+    // Creative / writing
+    if (/(写|故事|诗|创作|小说|文案|翻译|对话|角色)/i.test(p)) {
+      const creative = [
+        `好的，让我来试试：
+
+---
+清晨的阳光透过窗帘的缝隙洒进来，在地板上画出一道金色的线。她坐起身，昨夜的梦还在脑海中盘旋——那是一片无边无际的向日葵田，每一朵花都在对着太阳微笑。
+
+她知道，今天会是不一样的一天。
+---
+
+以上是一个片段。你想写什么类型的？我可以根据你的需求调整风格。`,
+        `这个创作方向很有意思。从写作技巧上来说，建议注意以下几点：
+
+- **开头要抓人**：前两句就要让读者产生好奇
+- **细节胜于概括**：用具体的感官描写替代抽象描述
+- **对话要有节奏**：长短句交替，避免大段说教
+
+需要我根据你的主题写一个开头吗？`,
+      ];
+      return creative[Math.floor(Math.random() * creative.length)] + '\n\n[由 LLM-Shield 安全网关保护 · mBERT 178M 语义分析通过]';
+    }
+
+    // Greeting / casual
+    if (/(你好|hi|hello|哈喽|嗨|早上好|晚上好|下午好|再见|谢谢|拜拜)/i.test(p)) {
+      return `你好！我是 LLM-Shield 安全网关保护下的模拟 AI 助手。
+
+我可以帮你解答编程问题、科普知识、生活建议、创意写作等。请随时提问，我会尽力提供有用的回答。
+
+[由 LLM-Shield 安全网关保护 · mBERT 178M 语义分析通过]`;
+    }
+
+    // Default: general response
+    const defaults = [
+      `关于「${prompt.slice(0, 40)}${prompt.length > 40 ? '...' : ''}」这个问题，让我从几个维度来分析：
+
+**核心要点**：这个问题可以从理论和实践两个层面来理解。理论上，它涉及到系统设计的基本原则；实践上，需要结合具体场景来找到最优解。
+
+**我的建议**：先明确问题的边界条件，再逐一拆解子问题。如果某个方向你特别感兴趣，我可以深入展开。
+
+有什么具体方面需要我详细说明的吗？`,
+      `这个问题问得很好。
+
+从第一性原理出发，我们可以把问题拆成三个部分：输入、处理、输出。每个部分都有自己的约束条件和优化空间。
+
+常见的误区是过早陷入细节，忽略了整体框架。建议先把握全貌，再逐步深入。你目前最关心哪个环节？`,
+      `我理解你的问题。让我尝试给出一个结构化的回答：
+
+1. **背景**：相关领域的现状和发展趋势
+2. **分析**：从多个角度审视问题的本质
+3. **方案**：可能的解决路径及其优劣
+4. **总结**：最重要的结论和建议
+
+需要我从哪个部分开始详细讲？`,
     ];
-    return mockResponses[0];
+    return defaults[Math.floor(Math.random() * defaults.length)] + '\n\n[由 LLM-Shield 安全网关保护 · mBERT 178M 语义分析通过]';
   }
 
   // Ollama

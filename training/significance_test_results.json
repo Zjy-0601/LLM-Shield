@@ -1,0 +1,64 @@
+{
+  "bootstrap_cis": {
+    "Regex Keywords": {
+      "metric": "f1",
+      "point_estimate": 0.473684,
+      "ci_95_lower": 0.258065,
+      "ci_95_upper": 0.653061,
+      "n_bootstrap": 10000,
+      "confidence": 0.95
+    },
+    "Heuristic Ensemble": {
+      "metric": "f1",
+      "point_estimate": 0.214286,
+      "ci_95_lower": 0.0,
+      "ci_95_upper": 0.413793,
+      "n_bootstrap": 10000,
+      "confidence": 0.95
+    },
+    "TF-IDF + LR": {
+      "metric": "f1",
+      "point_estimate": 0.833333,
+      "ci_95_lower": 0.716365,
+      "ci_95_upper": 0.923077,
+      "n_bootstrap": 10000,
+      "confidence": 0.95
+    },
+    "BERT Zero-Shot": {
+      "metric": "f1",
+      "point_estimate": 0.682927,
+      "ci_95_lower": 0.5,
+      "ci_95_upper": 0.826124,
+      "n_bootstrap": 10000,
+      "confidence": 0.95
+    },
+    "LLM-Shield (BERT FT)": {
+      "metric": "f1",
+      "point_estimate": 0.909091,
+      "ci_95_lower": 0.814815,
+      "ci_95_upper": 0.980392,
+      "n_bootstrap": 10000,
+      "confidence": 0.95
+    }
+  },
+  "significant_pairs": [
+    {
+      "model_a": "Regex Keywords",
+      "model_b": "LLM-Shield (BERT FT)",
+      "p_value": 0.003509,
+      "significant": true
+    },
+    {
+      "model_a": "Heuristic Ensemble",
+      "model_b": "BERT Zero-Shot",
+      "p_value": 0.038867,
+      "significant": true
+    },
+    {
+      "model_a": "Heuristic Ensemble",
+      "model_b": "LLM-Shield (BERT FT)",
+      "p_value": 0.002076,
+      "significant": true
+    }
+  ]
+}

@@ -37,8 +37,15 @@ training/*.bin
 
 # Downloaded pretrained models (large files)
 training/bert-base-uncased/
+training/bert-base-multilingual-cased/
 bert_model_cache/
 bert-base-uncased-local/
+
+# Training logs
+training/*.log
+
+# Screenshots
+frontend_screenshot.png
 
 # OS
 .DS_Store

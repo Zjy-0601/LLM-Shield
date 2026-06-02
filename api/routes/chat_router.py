@@ -88,7 +88,6 @@ async def chat(request: ChatRequest, req: Request):
             content={
                 "status": "blocked",
                 "reason": "static_blacklist",
-                "matched_term": static_result["matched_term"],
                 "session_id": request.session_id,
             },
         )
@@ -109,7 +108,6 @@ async def chat(request: ChatRequest, req: Request):
                 "status": "blocked",
                 "reason": "fuzzy_similarity",
                 "similarity": fuzzy_result["similarity"],
-                "closest_match": fuzzy_result["closest_match"][:80],
                 "session_id": request.session_id,
             },
         )
