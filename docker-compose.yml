@@ -14,6 +14,40 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    networks:
+      - shield-net
+
+  app:
+    build: .
+    container_name: llm-shield-app
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount model files (too large for Docker image, ~1.4GB)
+      - ./training/best_model.json:/app/training/best_model.json:ro
+      - ./training/best_model.safetensors:/app/training/best_model.safetensors:ro
+      - ./training/bert-base-multilingual-cased:/app/training/bert-base-multilingual-cased:ro
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - USE_FAKE_REDIS=0
+      - LLM_SHIELD_QUANTIZED=1
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - shield-net
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+        reservations:
+          memory: 2G
 
 volumes:
   redis_data:
+
+networks:
+  shield-net:
+    driver: bridge

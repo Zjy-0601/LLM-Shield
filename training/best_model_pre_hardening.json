@@ -1,0 +1,16 @@
+{
+  "model_type": "bert",
+  "model_name": "BERT (Fine-tuned Final \u2014 Unified R1-R4)",
+  "bert_model_name": "C:\\Users\\20202\\Desktop\\xxaq\\training\\bert-base-multilingual-cased",
+  "dropout": 0.3,
+  "freeze_bert": false,
+  "max_len": 256,
+  "f1_score": 0.9986232211603959,
+  "test_accuracy": 0.9985322896276915,
+  "adversarial_samples_total": 790,
+  "multi_lang_benign_added": 125,
+  "benign_fp_rate": 0.0,
+  "adversarial_bypass_rate": 0.0,
+  "epochs": 3,
+  "learning_rate": 1e-05
+}

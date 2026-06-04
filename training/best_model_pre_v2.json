@@ -1,0 +1,39 @@
+{
+  "model_type": "bert",
+  "model_name": "BERT (Fine-tuned Comprehensive — R1-R4 + 12 Fixes)",
+  "bert_model_name": "C:\\Users\\20202\\Desktop\\xxaq\\training\\bert-base-multilingual-cased",
+  "dropout": 0.3,
+  "freeze_bert": false,
+  "max_len": 256,
+  "f1_score": 0.9944903581267218,
+  "test_accuracy": 0.9941291585127201,
+  "precision": 0.9944903581267218,
+  "recall": 0.9944903581267218,
+  "adversarial_samples_total": 240,
+  "multi_lang_benign_added": 129,
+  "benign_fp_rate": 0.0,
+  "adversarial_bypass_rate": 0.0,
+  "epochs": 3,
+  "learning_rate": 2e-05,
+  "training_samples": 7871,
+  "fixes_applied": [
+    "Fix1_stealth_samples",
+    "Fix2_security_education_benign",
+    "Fix3_unicode_nfkc_normalization",
+    "Fix4_non_english_benign",
+    "Fix5_historical_bypasses",
+    "Fix6_novel_attacks"
+  ],
+  "train_losses": [
+    0.3212173942051967,
+    0.05270735239258656,
+    0.024224632575477554
+  ],
+  "val_losses": [
+    0.05061923516098286,
+    0.01832188944138159,
+    0.01604457906647121
+  ],
+  "training_time_minutes": 5.6,
+  "_weights_sha256": "a45875467bedafc7b6cbdec38f0d2fa0c89b28cd6642b124eb79d64511fe6023"
+}

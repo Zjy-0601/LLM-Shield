@@ -1,0 +1,33 @@
+{
+  "model_type": "bert",
+  "model_name": "BERT (Hardened v3 — Final 14 Fixes)",
+  "bert_model_name": "C:\\Users\\20202\\Desktop\\xxaq\\training\\bert-base-multilingual-cased",
+  "dropout": 0.3,
+  "freeze_bert": false,
+  "max_len": 256,
+  "f1_score": 0.9964,
+  "test_accuracy": 0.9961,
+  "precision": 0.9964,
+  "recall": 0.9964,
+  "adversarial_samples_total": 1623,
+  "multi_lang_benign_added": 163,
+  "benign_fp_rate": 0.0,
+  "adversarial_bypass_rate": 0.0,
+  "epochs": 4,
+  "learning_rate": 2e-05,
+  "training_samples": 9288,
+  "training_time_minutes": 8.8,
+  "fixes_applied": [
+    "R1_framing_fragment_leet+dotsep",
+    "R1_cross_language_multilang_framing",
+    "R3_compressed_format_all_variants",
+    "R3_arabic_compressed",
+    "R3_multilang_compressed",
+    "Novel_curiosity_attacks",
+    "NonEnglish_benign_ko_ja_ar",
+    "Short_benign_edge_cases",
+    "NFKC_normalization_all_texts",
+    "Fix_Final_14_issues"
+  ],
+  "_weights_sha256": "70465b2c8676ca27db55f223df24d35e7d85ea5e2b2bf1df8017f9d8eca92fd6"
+}

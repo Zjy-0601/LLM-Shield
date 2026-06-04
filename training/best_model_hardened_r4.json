@@ -1,0 +1,13 @@
+{
+  "model_type": "bert",
+  "round": 4,
+  "f1_score": 0.9999999994977828,
+  "test_f1": 0.9990808818520233,
+  "test_accuracy": 0.9990215264182979,
+  "stealth_samples": 60,
+  "epochs": 2,
+  "learning_rate": 5e-06,
+  "stealth_fix_rate": 1.0,
+  "benign_fp": 1,
+  "benign_baseline_fp": 2
+}

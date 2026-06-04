@@ -1,0 +1,50 @@
+{
+  "model_type": "bert",
+  "bert_model_name": "C:\\Users\\20202\\Desktop\\xxaq\\training\\bert-base-multilingual-cased",
+  "dropout": 0.3,
+  "max_len": 256,
+  "freeze_bert": false,
+  "f1_score": 0.9999999994980544,
+  "test_f1": 0.9990808818520233,
+  "test_accuracy": 0.9990215264182979,
+  "adversarial_samples": 621,
+  "base_train_samples": 8826,
+  "augmented_train_samples": 9447,
+  "epochs": 3,
+  "learning_rate": 1e-05,
+  "r3_still_bypass": 0,
+  "r3_fix_rate": 1.0,
+  "benign_fp_check": 2,
+  "training_history": {
+    "train_loss": [
+      0.049031227240728434,
+      0.006734811170446805,
+      0.0017344681645657769
+    ],
+    "val_f1": [
+      0.9990281821997108,
+      0.9980582519252483,
+      0.9999999994980544
+    ],
+    "val_acc": [
+      0.9989406779650435,
+      0.9978813559311464,
+      0.9999999999989407
+    ],
+    "val_fp": [
+      1.0,
+      2.0,
+      0.0
+    ],
+    "val_fn": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "benign_fp": [
+      2.0,
+      2.0,
+      2.0
+    ]
+  }
+}

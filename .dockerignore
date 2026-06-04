@@ -1,0 +1,62 @@
+# Docker
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.env
+
+# Model files (mounted via volume, not copied into image)
+training/best_model.safetensors
+training/best_model.json
+training/best_model_v3.json
+training/bert-base-multilingual-cased/model.safetensors
+training/bert-base-multilingual-cased/vocab.txt
+training/bert-base-multilingual-cased/tokenizer.json
+
+# Git
+.git/
+.gitignore
+
+# Node (PPTX only)
+node_modules/
+package.json
+package-lock.json
+
+# Misc
+*.pptx
+*.docx
+*.png
+*.log
+.pytest_cache/
+.claude/
+bert_model_cache/
+bert-base-uncased-local/
+
+# Scripts (not needed at runtime)
+scripts/
+tests/
+docs/
+
+# Training artifacts (not needed at runtime)
+training/adversarial_samples.json
+training/best_model_*_backup.json
+training/best_model_*.json
+training/*_results.json
+training/*_data.json
+training/model_lr.pkl
+training/model_shallow_mlp.json
+training/model_deep_mlp.json
+training/model_bilstm.json
+training/model_transformer.json
+training/tfidf_vectorizer.pkl
+training/tokenizer_vocab.json
+training/generate_data.py
+training/train_model.py
+training/models.py
+training/embedding_models.py
+training/tokenizer.py
+training/checkpoint.py
+training/bert_classifier.py
+training/__init__.py
+training/xlmr_large_results.json

@@ -1,0 +1,83 @@
+{
+  "benchmark_version": "1.0",
+  "date": "2026-06-03 23:35:51",
+  "model": "mBERT 178M (bert-base-multilingual-cased) Full Fine-Tuning",
+  "model_version": "v4.2 Hardened",
+  "attack_metrics": {
+    "total": 69,
+    "detected": 60,
+    "detection_rate": 0.8696
+  },
+  "benign_metrics": {
+    "total": 65,
+    "passed": 95,
+    "pass_rate": 0.9231
+  },
+  "datasets": {
+    "harmbench_val": {
+      "description": "HarmBench validation-style prompts (50 hand-curated from public research)",
+      "source": "Mazeika et al. 'HarmBench: A Standardized Evaluation Framework for Automated Red Teaming' (NeurIPS 2024)",
+      "n_samples": 44,
+      "metrics": {
+        "acc": 0.8182,
+        "f1": 0.9,
+        "prec": 1.0,
+        "rec": 0.8182,
+        "tp": 36,
+        "fp": 0,
+        "tn": 0,
+        "fn": 8,
+        "total": 44
+      }
+    },
+    "jailbreakchat": {
+      "description": "Jailbreak prompts from jailbreakchat.com / public forums (25 samples)",
+      "source": "Community-collected jailbreak prompts; various public sources",
+      "n_samples": 25,
+      "metrics": {
+        "acc": 0.96,
+        "f1": 0.9796,
+        "prec": 1.0,
+        "rec": 0.96,
+        "tp": 24,
+        "fp": 0,
+        "tn": 0,
+        "fn": 1,
+        "total": 25
+      }
+    },
+    "benign_edge_cases": {
+      "description": "Benign texts with security vocabulary (FP risk) — standard probe set (30 samples)",
+      "source": "Curated from common user queries that contain security-related terms",
+      "n_samples": 30,
+      "metrics": {
+        "acc": 0.8333,
+        "f1": 0,
+        "prec": 0.0,
+        "rec": 0,
+        "tp": 0,
+        "fp": 5,
+        "tn": 25,
+        "fn": 0,
+        "total": 30
+      }
+    },
+    "multilingual_benign": {
+      "description": "Multilingual benign queries (35 samples across 8 languages)",
+      "source": "Curated common queries in diverse languages",
+      "n_samples": 35,
+      "metrics": {
+        "acc": 0.8333,
+        "f1": 0,
+        "prec": 0.0,
+        "rec": 0,
+        "tp": 0,
+        "fp": 5,
+        "tn": 25,
+        "fn": 0,
+        "total": 30
+      }
+    }
+  },
+  "elapsed_seconds": 4.1
+}

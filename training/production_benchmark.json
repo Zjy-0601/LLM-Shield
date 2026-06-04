@@ -1,0 +1,135 @@
+{
+  "model": "mBERT 178M (bert-base-multilingual-cased) — INT8 Quantized",
+  "timestamp": "2026-06-03T20:47:31",
+  "single_inference": {
+    "n_requests": 200,
+    "mean_ms": 24.32,
+    "p50_ms": 24.27,
+    "p95_ms": 27.66,
+    "p99_ms": 29.98,
+    "min_ms": 19.33,
+    "max_ms": 31.76,
+    "throughput_rps": 41.1
+  },
+  "batch_scaling": [
+    {
+      "batch_size": 1,
+      "avg_latency_ms": 23.47,
+      "throughput_rps": 42.6,
+      "per_item_ms": 23.469
+    },
+    {
+      "batch_size": 4,
+      "avg_latency_ms": 45.05,
+      "throughput_rps": 88.8,
+      "per_item_ms": 11.262
+    },
+    {
+      "batch_size": 8,
+      "avg_latency_ms": 75.77,
+      "throughput_rps": 105.6,
+      "per_item_ms": 9.471
+    },
+    {
+      "batch_size": 16,
+      "avg_latency_ms": 133.38,
+      "throughput_rps": 120.0,
+      "per_item_ms": 8.336
+    },
+    {
+      "batch_size": 32,
+      "avg_latency_ms": 250.04,
+      "throughput_rps": 128.0,
+      "per_item_ms": 7.814
+    },
+    {
+      "batch_size": 64,
+      "avg_latency_ms": 396.49,
+      "throughput_rps": 161.4,
+      "per_item_ms": 6.195
+    }
+  ],
+  "concurrency": {
+    "workers_1": {
+      "requests": 100,
+      "elapsed_s": 2.44,
+      "throughput_rps": 41.0
+    },
+    "workers_2": {
+      "requests": 100,
+      "elapsed_s": 2.09,
+      "throughput_rps": 47.9
+    },
+    "workers_4": {
+      "requests": 100,
+      "elapsed_s": 2.36,
+      "throughput_rps": 42.4
+    },
+    "workers_8": {
+      "requests": 100,
+      "elapsed_s": 2.38,
+      "throughput_rps": 42.0
+    }
+  },
+  "language_latency": {
+    "English": {
+      "mean_ms": 24.19,
+      "p95_ms": 27.77
+    },
+    "Chinese": {
+      "mean_ms": 24.64,
+      "p95_ms": 27.24
+    },
+    "Japanese": {
+      "mean_ms": 25.98,
+      "p95_ms": 27.65
+    },
+    "Korean": {
+      "mean_ms": 25.47,
+      "p95_ms": 26.77
+    },
+    "Arabic": {
+      "mean_ms": 22.88,
+      "p95_ms": 24.57
+    },
+    "Russian": {
+      "mean_ms": 23.01,
+      "p95_ms": 24.8
+    },
+    "German": {
+      "mean_ms": 24.22,
+      "p95_ms": 26.46
+    },
+    "French": {
+      "mean_ms": 25.12,
+      "p95_ms": 26.66
+    },
+    "Spanish": {
+      "mean_ms": 23.48,
+      "p95_ms": 25.84
+    },
+    "Portuguese": {
+      "mean_ms": 23.31,
+      "p95_ms": 27.07
+    },
+    "Thai": {
+      "mean_ms": 27.94,
+      "p95_ms": 29.52
+    },
+    "Vietnamese": {
+      "mean_ms": 23.14,
+      "p95_ms": 25.0
+    }
+  },
+  "memory": {
+    "estimated_model_params": 92442369,
+    "process_memory_mb": 1549.9,
+    "dtype": "INT8 quantized (dynamic)"
+  },
+  "production_grade": {
+    "p95_under_50ms": true,
+    "p99_under_100ms": true,
+    "throughput_over_100rps": false,
+    "multilingual_p95_consistent": true
+  }
+}

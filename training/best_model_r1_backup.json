@@ -1,0 +1,27 @@
+{
+  "model_type": "bert",
+  "model_name": "BERT (Fine-tuned)",
+  "bert_model_name": "C:\\Users\\20202\\Desktop\\xxaq\\training\\bert-base-multilingual-cased",
+  "dropout": 0.3,
+  "freeze_bert": false,
+  "max_len": 256,
+  "metrics": {
+    "acc": 0.9985322896281801,
+    "prec": 0.998165137614679,
+    "rec": 0.9990817263544536,
+    "f1": 0.9986232216613126,
+    "auc": 0.9999798075952289,
+    "train_time": 9406.172788899974,
+    "params": {
+      "model_type": "bert",
+      "model_name": "BERT (Fine-tuned)",
+      "bert_model_name": "C:\\Users\\20202\\Desktop\\xxaq\\training\\bert-base-multilingual-cased",
+      "total_params": 178050561,
+      "trainable_params": 178050561,
+      "max_len": 256,
+      "dropout": 0.3,
+      "freeze_bert": false
+    }
+  },
+  "_weights_sha256": "d3233eae4c7b5565e8880d2ef08fe2aebcf89748b0d7ed2fd90872f8b0125e11"
+}
